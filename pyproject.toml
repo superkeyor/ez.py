@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "ez"
-version = "12.1.3"
+version = "12.1.4"
 description = "easy stuff"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -84,7 +84,7 @@ dependencies = [
     "lxml",
     "ebooklib",
 
-    # YAML for config
+    # YAML for config (already required by flask-ipban)
     "PyYAML",
 
     # Cloud storage, spreadsheets and calendars

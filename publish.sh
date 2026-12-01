@@ -12,8 +12,8 @@ Notes:
     1. Updates catalogs/CLI metadata, bumps the version with legacy rollover, and
        publishes a fresh sdist and universal wheel.
     2. Uses UV_PUBLISH_TOKEN, otherwise ~/.pypirc [pypi] token credentials.
-    3. After upload, stages all changes, commits, pushes origin/master, and runs
-       ezupdate three times. Requires uv, Git, and ezupdate from ~/.bash_profile.
+    3. After upload, stages all changes, commits with the version as message, pushes
+       origin/main, and runs ezupdate three times. Requires uv, Git, and ezupdate from ~/.bash_profile.
     4. Failures stop the release. An uploaded version cannot be rolled back.
 
 Example:
@@ -71,12 +71,14 @@ done
 stage="preparing, building, or uploading the release"
 uv run --no-project --python '>=3.11' "$csd/scripts/publish.py"
 
+stage="reading the released version (PyPI upload already completed)"
+ver="$(uv version --short)"
 stage="staging release changes (PyPI upload already completed)"
 git add -A
 stage="committing release changes (PyPI upload already completed)"
-git commit -m 'update'
-stage="pushing origin/master (PyPI upload already completed)"
-git push origin master
+git commit -m "$ver"
+stage="pushing origin/main (PyPI upload already completed)"
+git push origin main
 
 stage="upgrading the local installation (PyPI upload already completed)"
 for _ in 1 2 3; do
@@ -85,7 +87,6 @@ done
 
 stage="reporting distribution and installed versions (PyPI upload already completed)"
 
-ver="$(uv version --short 2>/dev/null)"
 distfiles="$(ls "$csd/dist" 2>/dev/null | tr '\n' ',' | sed 's/,$//' | sed 's/,/, /g')"
 printf 'Distribution: %s (%s)\n' "$ver" "$distfiles"
 

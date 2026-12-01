@@ -184,9 +184,12 @@ class PublisherTests(unittest.TestCase):
         commands = self.commands()
         self.assertEqual(
             [item["stage"] for item in commands],
-            ["run", "version", "build", "publish", "git-add", "git-commit",
-             "git-push", "upgrade", "upgrade", "upgrade", "version-report", "pip-show"],
+            ["run", "version", "build", "publish", "version-report", "git-add", "git-commit",
+             "git-push", "upgrade", "upgrade", "upgrade", "pip-show"],
         )
+        by_stage = {item["stage"]: item["args"] for item in commands}
+        self.assertEqual(by_stage["git-commit"], ["commit", "-m", self.project_version()])
+        self.assertEqual(by_stage["git-push"], ["push", "origin", "main"])
         upload = next(item for item in commands if item["stage"] == "publish")
         self.assertTrue(upload["has_token"])
         self.assertEqual(upload["args"][-2:], [

@@ -955,7 +955,8 @@ existing `ezupdate` command/function/alias before preparing a release. It then:
    two artifacts remain. Cleanup occurs only after a successful build and copy;
    unrelated files and directories are not removed. It publishes **only the new
    files** with `uv publish`. Existing files for the new version are not overwritten.
-5. Stages **all checkout changes**, commits, pushes to `origin master`, then runs
+5. Stages **all checkout changes**, commits with the version number as message,
+   pushes to `origin main`, then runs
    `ezupdate` three times, preserving the existing post-release workflow.
 6. Prints the distribution version and files in `dist/`, followed by the locally
    installed `ez` version and installation location from `uv pip show ez`.

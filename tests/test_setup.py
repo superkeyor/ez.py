@@ -43,13 +43,13 @@ class PackagingTests(unittest.TestCase):
 
     def test_python_requirement_matches_documentation(self):
         self.assertEqual(self.metadata["requires-python"], ">=3.11")
-        self.assertIn("Requires Python 3.11+.", (ROOT / "README.md").read_text())
+        self.assertIn("Requires Python 3.11+.", (ROOT / "README.md").read_text(encoding="utf-8"))
 
     def test_console_scripts_follow_the_source_registry(self):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", SyntaxWarning)
             warnings.simplefilter("ignore", DeprecationWarning)
-            tree = ast.parse((ROOT / "ez/ez.py").read_text())
+            tree = ast.parse((ROOT / "ez/ez.py").read_text(encoding="utf-8"))
         commands = ast.literal_eval(next(
             node.value for node in tree.body if isinstance(node, ast.Assign)
             and any(isinstance(target, ast.Name) and target.id == "_CLI_COMMANDS"
@@ -73,17 +73,9 @@ class PackagingTests(unittest.TestCase):
         ):
             self.assertIn(requirement, requirements)
 
-    def test_external_script_packages_are_optional(self):
-        extra = self.metadata["optional-dependencies"]["extra"]
-        self.assertEqual(set(extra), {
-            'imessage_reader; sys_platform == "darwin"',
-            "Flask", "flask-cors", "flask-ipban", "gunicorn", "cachelib",
-            "duckdb", "parse", "PyYAML", "xmltodict",
-        })
-        self.assertFalse(set(extra) & set(self.metadata["dependencies"]))
-        all_requirements = self.metadata["dependencies"] + extra
+    def test_retired_packages_are_not_required(self):
         for name in ("selenium", "selenium-requests", "td-ameritrade-python-api"):
-            self.assertNotIn(name, all_requirements)
+            self.assertNotIn(name, self.metadata["dependencies"])
 
     def test_readme_and_license(self):
         self.assertEqual(self.metadata["readme"], "README.md")
@@ -102,7 +94,7 @@ class PackagingTests(unittest.TestCase):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", SyntaxWarning)
             warnings.simplefilter("ignore", DeprecationWarning)
-            tree = ast.parse((ROOT / "ez/ez.py").read_text())
+            tree = ast.parse((ROOT / "ez/ez.py").read_text(encoding="utf-8"))
         function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
                         and node.name == "ver")
         namespace = {
@@ -126,7 +118,7 @@ class BuiltArtifactTests(unittest.TestCase):
         cls.directory = tempfile.TemporaryDirectory(prefix="ez-artifact-tests-")
         cls.addClassCleanup(cls.directory.cleanup)
         cls.output = Path(cls.directory.name)
-        cls.project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+        cls.project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
         cls.version = cls.project["version"]
         subprocess.run(
             ["uv", "build", "--out-dir", str(cls.output)], cwd=ROOT,
@@ -160,17 +152,8 @@ class BuiltArtifactTests(unittest.TestCase):
 
         self.assertEqual(
             {normalized(item) for item in self.metadata.get_all("Requires-Dist")},
-            {normalized(item) for item in self.project["dependencies"]}
-            | {
-                normalized(
-                    f'{item}; extra == "{extra}"' if ";" not in item
-                    else f'{item} and extra == "{extra}"'
-                )
-                for extra, requirements in self.project["optional-dependencies"].items()
-                for item in requirements
-            },
+            {normalized(item) for item in self.project["dependencies"]},
         )
-        self.assertIn("extra", self.metadata.get_all("Provides-Extra"))
 
     def test_wheel_is_universal_and_contains_only_package_and_metadata(self):
         self.assertIn(b"Tag: py3-none-any", self.wheel.read(f"{self.info}/WHEEL"))
@@ -205,7 +188,9 @@ class BuiltArtifactTests(unittest.TestCase):
         with zipfile.ZipFile(output / self.wheel_name) as rebuilt:
             self.assertEqual(set(self.wheel.namelist()), set(rebuilt.namelist()))
             for name in self.wheel.namelist():
-                self.assertEqual(self.wheel.read(name), rebuilt.read(name), name)
+                # WHEEL names the uv that built it, and RECORD holds WHEEL's hash; two builds may use different uv versions.
+                if not name.endswith((".dist-info/WHEEL", ".dist-info/RECORD")):
+                    self.assertEqual(self.wheel.read(name), rebuilt.read(name), name)
 
     def test_installed_version_without_runtime_dependencies(self):
         installed = self.output / "installed"

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
-source = ast.parse((ROOT / "ez/ez.py").read_text())
+source = ast.parse((ROOT / "ez/ez.py").read_text(encoding="utf-8"))
 FUNCTIONS = {"_ep_exe", "_ep_load", "ep"}
 GLOBALS = {"_EP_FILE", "_EP_CACHE", "_EP_ERROR", "_PYSECRETS_ERROR"}
 nodes = [node for node in source.body
@@ -28,6 +28,7 @@ EMAIL=fake@example.test GSHEET_KEY='{"k": 1}' exec "$@"
 """
 
 
+@unittest.skipIf(os.name == "nt", "the stand-in for ep is a shell script")
 class EpTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix="ez-ep-")

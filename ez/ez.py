@@ -44,6 +44,7 @@ Directories and Files:
     cd - Change the working directory.
     ce - Changes to working directory in Finder
     cf - Changes to working directory in Path Finder, QSpace, or Finder (auto-detected)
+    _listing - Return the folder to list and the name pattern, for ls, lsd, fls and flsd.
     ls - List matching files in a directory.
     lsd - List matching subdirectories.
     fls - List matching files recursively from a directory tree.
@@ -198,6 +199,7 @@ Office and PDF Utilities:
     office_pptx_replace - Replace matching text in a PowerPoint presentation.
     office_docx_replace - Replace matching text in a Word document.
     office_pdf_from_docx - Convert a Word document or folder of documents to PDF.
+    _office_convert - Convert one file, or every file matching a wildcard, with headless LibreOffice.
     office_pdf_from - Convert documents to PDF using headless LibreOffice.
     office_doc2docx - Convert documents to DOCX using headless LibreOffice.
     office_pdf_unlock - Remove PDF password restrictions using Ghostscript.
@@ -391,7 +393,14 @@ def rget(url,headers={},timeout=20,n=None,*args,**kwargs):
 
     see retry for parameters
     """
-    return retry(lambda : requests.get(url,headers=headers,*args,**kwargs).json(), timeout=timeout, n=n)()
+    def fetch():
+        r = requests.get(url,headers=headers,*args,**kwargs)
+        try:
+            return r.json()
+        except ValueError:
+            r.raise_for_status()  # retry an error page instead of returning it as text
+            return r.text
+    return retry(fetch, timeout=timeout, n=n)()
 #endregion rget
 
 #region rgetraw
@@ -511,15 +520,16 @@ def csf():
 
 (),Returns current script file name without ext, i.e. the name of the running script without ext.
     different from csd(), even if working directory changes, csf() still return correct sys.argv[0]
+    if in interactive mode, return the name of the current working directory
     """
     import __main__ as main
     is_interactive = not hasattr(main, '__file__')
     if is_interactive:
-        path = os.getcwd()
+        return os.path.basename(os.getcwd())
     else:
         # os.path.split returns (head, tail)
         file = os.path.split(os.path.abspath(sys.argv[0]))[1]
-    return file
+        return os.path.splitext(file)[0]
 #endregion csf
 
 #region parentdir
@@ -618,9 +628,10 @@ def extpath(path,newext):
     """
     if type(path) in [list, tuple]:
         [pth, fname, ext] = splitpath(path)
+        if type(newext) not in [list, tuple]: newext = [newext]*len(path)
         result = []
-        for p,f,e in zip(pth,fname,newext):
-            result.apend(joinpath(p,f+newext))
+        for p,f,e in zip(pth,fname,newext,strict=True):
+            result.append(joinpath(p,f+e))
         return result
 
     [pth, fname, ext] = splitpath(path)
@@ -902,7 +913,8 @@ def sprintf(formatString, *args, **kwargs):
     # no args passed in
     else:
         caller = inspect.currentframe().f_back
-        return sprintf(formatString,caller.f_locals,**kwargs)
+        # inside a function, f_locals is not a dict since Python 3.13
+        return sprintf(formatString,dict(caller.f_locals),**kwargs)
 #endregion sprintf
 
 #region regexp
@@ -1227,6 +1239,21 @@ def cf():
         print("Could not determine path from file manager.")
 #endregion cf
 
+#region _listing
+def _listing(path, regex):
+    """Return the folder to list and the name pattern, for ls, lsd, fls and flsd."""
+    match = fullpath(path)  # a list if a wildcard matches nothing or several items
+    # ls() or ls('homebrew'), ls("homebrew", "\\.py$")
+    if isinstance(match, str) and os.path.isdir(match):
+        return match, regex
+    # ls('*.py'), ls('homebrew/*.py')
+    folder, pattern = os.path.split(os.path.abspath(os.path.expandvars(os.path.expanduser(path))))
+    folder = os.path.dirname(match) if isinstance(match, str) else fullpath(folder)
+    if isinstance(folder, list):
+        raise ValueError(f"The folder part of {path!r} must match one folder, not {len(folder)}")
+    return folder, fnmatch.translate(pattern)
+#endregion _listing
+
 #region ls
 def ls(path="./", regex=".*", full=True, dotfile=False, sort=True, case=True):
     """List matching files in a directory.
@@ -1240,20 +1267,8 @@ ls([path[, regex]], full=True, dotfile=False, sort=True)    # Returns a list of 
         # match_pattern = re.compile(pattern_regex, re.IGNORECASE).search
         match_pattern = re.compile(pattern_regex).search
         return list(filter(match_pattern, flist))
-    def _ListingParse(path="./", pattern_regex=".*"):
-        # ls() or ls('homebrew'), ls("homebrew", "\.py$")
-        if os.path.isdir(path):
-            path = path
-            pattern_regex = pattern_regex
-        # ls('*.py'), ls('homebrew/*.py')
-        else:
-            path, pattern = os.path.split(path)
-            pattern_regex = fnmatch.translate(pattern)
-        return path, pattern_regex
 
-    path = fullpath(path)
-    pattern_regex = regex
-    path, pattern_regex = _ListingParse(path, pattern_regex)
+    path, pattern_regex = _listing(path, regex)
 
     files = _FilterList(os.listdir(path), pattern_regex)
     if not dotfile: files = _FilterList(files,'^[^\\.]')
@@ -1285,20 +1300,8 @@ lsd([path[, regex]], full=False, dotfolder=False, sort=True), Returns a list of 
         # match_pattern = re.compile(pattern_regex, re.IGNORECASE).search
         match_pattern = re.compile(pattern_regex).search
         return list(filter(match_pattern, flist))
-    def _ListingParse(path="./", pattern_regex=".*"):
-        # ls() or ls('homebrew'), ls("homebrew", "\.py$")
-        if os.path.isdir(path):
-            path = path
-            pattern_regex = pattern_regex
-        # ls('*.py'), ls('homebrew/*.py')
-        else:
-            path, pattern = os.path.split(path)
-            pattern_regex = fnmatch.translate(pattern)
-        return path, pattern_regex
 
-    path = fullpath(path)
-    pattern_regex = regex
-    path, pattern_regex = _ListingParse(path, pattern_regex)
+    path, pattern_regex = _listing(path, regex)
 
     # os.listdir() bug on Redhat (maybe all linux) personally came across on Mon, Feb 05 2018
     # os.listdir() also list files if the dir is not working directory
@@ -1333,20 +1336,8 @@ fls([path[, regex=".*", dotf=False], sort=True, case=True])   # Returns a list o
         # match_pattern = re.compile(pattern_regex, re.IGNORECASE).search
         match_pattern = re.compile(pattern_regex).search
         return list(filter(match_pattern, flist))
-    def _ListingParse(path="./", pattern_regex=".*"):
-        # ls() or ls('homebrew'), ls("homebrew", "\.py$")
-        if os.path.isdir(path):
-            path = path
-            pattern_regex = pattern_regex
-        # ls('*.py'), ls('homebrew/*.py')
-        else:
-            path, pattern = os.path.split(path)
-            pattern_regex = fnmatch.translate(pattern)
-        return path, pattern_regex
 
-    path = fullpath(path)
-    pattern_regex = regex
-    path, pattern_regex = _ListingParse(path, pattern_regex)
+    path, pattern_regex = _listing(path, regex)
 
     flatFiles = []
     for root, dirs, files in os.walk(path):
@@ -1382,20 +1373,8 @@ def flsd(path="./", regex=".*", dotf=False, sort=True, case=True):
         # match_pattern = re.compile(pattern_regex, re.IGNORECASE).search
         match_pattern = re.compile(pattern_regex).search
         return list(filter(match_pattern, flist))
-    def _ListingParse(path="./", pattern_regex=".*"):
-        # ls() or ls('homebrew'), ls("homebrew", "\.py$")
-        if os.path.isdir(path):
-            path = path
-            pattern_regex = pattern_regex
-        # ls('*.py'), ls('homebrew/*.py')
-        else:
-            path, pattern = os.path.split(path)
-            pattern_regex = fnmatch.translate(pattern)
-        return path, pattern_regex
 
-    path = fullpath(path)
-    pattern_regex = regex
-    path, pattern_regex = _ListingParse(path, pattern_regex)
+    path, pattern_regex = _listing(path, regex)
 
     flatFolders = []
     for root, dirs, files in os.walk(path):
@@ -2251,7 +2230,7 @@ echo "new line"
     if kwargs:
         if kwargs['insideCalling']:
             caller = inspect.currentframe().f_back.f_back
-    cmd = sprintf(cmdString, caller.f_locals, skipdollar=skipdollar)
+    cmd = sprintf(cmdString, dict(caller.f_locals), skipdollar=skipdollar)
     return execute0(cmd, verbose=verbose, save=save, saveMode=saveMode, redirect=redirect, redirectMode=redirectMode, shell=shell, debugMode=debug_mode_in_effect, *args, **kwargs)
 #endregion esp0
 
@@ -2296,7 +2275,7 @@ echo "new line"
     # caller = inspect.currentframe().f_back.f_back
     import inspect
     caller = inspect.currentframe().f_back
-    cmd = sprintf(cmdString, caller.f_locals, skipdollar=skipdollar)
+    cmd = sprintf(cmdString, dict(caller.f_locals), skipdollar=skipdollar)
     execute(cmd, verbose=verbose, save=save, saveMode=saveMode, redirect=redirect, redirectMode=redirectMode, shell=shell, debugMode=debug_mode_in_effect, *args, **kwargs)
 #endregion esp
 
@@ -2336,7 +2315,7 @@ def espR0(cmdString, verbose=3, save=None, saveMode='a', redirect=None, redirect
     if kwargs:
         if kwargs['insideCalling']:
             caller = inspect.currentframe().f_back.f_back
-    cmd = sprintf(cmdString,caller.f_locals,skipdollar=skipdollar)
+    cmd = sprintf(cmdString,dict(caller.f_locals),skipdollar=skipdollar)
 
     if debugMode:
         debug_mode_in_effect = True
@@ -2417,7 +2396,7 @@ def espR(cmdString, verbose=3, save=None, saveMode='a', redirect=None, redirectM
     if kwargs:
         if kwargs['insideCalling']:
             caller = inspect.currentframe().f_back.f_back
-    cmd = sprintf(cmdString,caller.f_locals,skipdollar=skipdollar)
+    cmd = sprintf(cmdString,dict(caller.f_locals),skipdollar=skipdollar)
 
     if debugMode:
         debug_mode_in_effect = True
@@ -2527,7 +2506,7 @@ def espA(cmdString, verbose=0, save=None, saveMode='a', redirect=None, redirectM
     if kwargs:
         if kwargs['insideCalling']:
             caller = inspect.currentframe().f_back.f_back
-    cmd = sprintf(cmdString,caller.f_locals,skipdollar=skipdollar)
+    cmd = sprintf(cmdString,dict(caller.f_locals),skipdollar=skipdollar)
 
     if debugMode:
         debug_mode_in_effect = True
@@ -2654,8 +2633,8 @@ def where(name):
     where('python') returns which python is being used and version info."""
     name_no_prefix = name.split('.')[-1]
     if name_no_prefix == 'python':
-        from distutils.sysconfig import get_python_lib
-        print(get_python_lib())
+        import sysconfig
+        print(sysconfig.get_path('purelib'))
         print((sys.version))
     else:
         try:
@@ -2665,7 +2644,7 @@ def where(name):
                 try:
                     import inspect
                     caller = inspect.currentframe().f_back
-                    if name_no_prefix in eval('dir('+ module + ')', caller.f_locals):
+                    if name_no_prefix in eval('dir('+ module + ')', caller.f_globals, caller.f_locals):
                         print('function ' + name_no_prefix + '() in ' + module)
                         # print sys.modules[module]
                         # print ''
@@ -2692,7 +2671,7 @@ def doc(package_prefixed_name):
     """
     import inspect
     caller = inspect.currentframe().f_back
-    print(eval(package_prefixed_name + '.__doc__', caller.f_locals))
+    print(eval(package_prefixed_name + '.__doc__', caller.f_globals, caller.f_locals))
 help = doc
 #endregion doc
 
@@ -2915,10 +2894,10 @@ def evaluate(exp):
     import inspect
     caller = inspect.currentframe().f_back
     try:
-        return eval(exp,caller.f_locals)
+        return eval(exp,caller.f_globals,caller.f_locals)
     except SyntaxError:
         # https://docs.python.org/2.7/reference/simple_stmts.html#exec
-        exec(exp,caller.f_locals)
+        exec(exp,caller.f_globals,caller.f_locals)
 #endregion evaluate
 
 #region who
@@ -2930,7 +2909,7 @@ def who(name=''):
     """
     import inspect
     caller = inspect.currentframe().f_back
-    theList = eval('dir('+ name + ')', caller.f_locals)
+    theList = eval('dir('+ name + ')', caller.f_globals, caller.f_locals)
     theList = sorted(theList)
     theNameSpace = name if name != '' else 'Current'
     print(theNameSpace + ' namespace has the following existing functions/modules:\n')
@@ -3197,7 +3176,8 @@ def round2(x,y=None):
     Python 3's way (called "round half to even" or "banker's rounding") is considered the standard rounding method these days
     https://stackoverflow.com/questions/10825926/python-3-x-rounding-behavior
     """
-    return round(x+1e-15,y)
+    # 1e-15 is too small to change larger numbers such as 16.5, so also add a part that grows with x
+    return round(x+1e-15+abs(x)*2.3e-16,y)
 #endregion round2
 
 #region num
@@ -3977,7 +3957,7 @@ def daylight(dt=None, timezone="US/Eastern"):
     """Test whether a datetime is in daylight saving time in a timezone.
 
 
-    dt: default current utc datetime
+    dt: local datetime in the timezone, default now
     https://stackoverflow.com/a/55735278/2292993
     daylight(datetime(2022, 3, 13, 1), timezone="US/Eastern") # False
     daylight(datetime(2022, 3, 13, 2), timezone="US/Eastern") # False
@@ -3986,9 +3966,9 @@ def daylight(dt=None, timezone="US/Eastern"):
     """
     import pytz
     from datetime import datetime
-    if dt is None:
-        dt = datetime.utcnow()
     timezone = pytz.timezone(timezone)
+    if dt is None:
+        dt = datetime.now(timezone).replace(tzinfo=None)
     timezone_aware_date = timezone.localize(dt, is_dst=False)
     return timezone_aware_date.tzinfo._dst.seconds != 0
 #endregion daylight
@@ -4220,9 +4200,10 @@ def readx(path, sheet=0, r=[1,], c=None, *args, **kwargs):
             result = [result[i] for i in r]
         elif len(r)>1 and len(c)>1:
             result = []
-            for row in ws.iter_rows(min_row=min(r)+1,max_row=max(r)+1,min_col=min(c)+1,max_col=max(c)+1,values_only=True):                
-                rc = [row[i] for i in c]
-                result.append(rc)
+            rows = list(ws.iter_rows(min_row=min(r)+1,max_row=max(r)+1,max_col=max(c)+1,values_only=True))
+            for rr in r:
+                row = rows[rr-min(r)]
+                result.append([row[i] for i in c])
     return result
 #endregion readx
 
@@ -4297,7 +4278,7 @@ def savex(path, data, header=None, delimiter=",", sheet_name='Sheet1', *args, **
         xbook.close()
     else:
         import csv
-        with open(path,"w") as f:
+        with open(path,"w",newline='') as f:
             wr = csv.writer(f, delimiter=delimiter, *args, **kwargs)
             if header: wr.writerow(header)
             wr.writerows(data)
@@ -4427,9 +4408,12 @@ def savej(x,file='data.json',indent=4,*args,**kwargs):
         def default(self, obj):
             if isinstance(obj, (datetime.date, datetime.datetime)):
                 return obj.isoformat()
+            return super().default(obj)  # raises TypeError
     import json
+    # encode first, so that an error does not empty an existing file
+    text = json.dumps(x,indent=indent,cls=DateTimeEncoder,*args,**kwargs)
     with open(file, 'w') as f:
-        json.dump(x,f,indent=indent,cls=DateTimeEncoder,*args,**kwargs)
+        f.write(text)
 writej = savej
 #endregion savej
 
@@ -4451,7 +4435,7 @@ def savew(lines,file='data.docx',heading=None,heading_level=1,*args,**kwargs):
     """Write lines and an optional heading to a Word document.
 
 
-    save a list of line to word
+    save a list of line (or a text with several lines) to word, one paragraph per line
     heading: optional heading immediately before the lines
     heading_level: 0-9 0=title, 1=h1, 2=h2 etc
     """
@@ -4460,8 +4444,9 @@ def savew(lines,file='data.docx',heading=None,heading_level=1,*args,**kwargs):
     doc = docx.Document()
     if heading: doc.add_heading(heading,heading_level)
     # https://stackoverflow.com/a/29312199/2292993
-    lines = re.sub(r'[^\x00-\x7F]+|\x0c',' ', lines) # remove all non-XML-compatible characters
+    if isinstance(lines, str): lines = lines.splitlines()
     for l in lines:
+        l = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]',' ', l) # remove all non-XML-compatible characters
         doc.add_paragraph(l.rstrip('\n'))
     doc.save(file)
 writew = savew
@@ -4485,18 +4470,18 @@ def hanzifreq(filename, size=10, outfile=None, encoding='utf8'):
     """
     # modified from http://blog.csdn.net/xm1331305/article/details/8090639
 
-    import codecs  
-    from time import time  
+    from time import time
     from operator import itemgetter  
     import sys
 
     begin = time()
 
     count = {}  
-    for line in codecs.open(filename, 'r', encoding):  
-        for chr in line:  
-            if '\u4E00' <= chr <= '\u9FA5' or  '\uF900' <= chr <= '\uFA2D':  
-                count[chr] = 1 + count.get(chr, 0)
+    with open(filename, encoding=encoding) as inFile:
+        for line in inFile:
+            for chr in line:
+                if '\u4E00' <= chr <= '\u9FA5' or  '\uF900' <= chr <= '\uFA2D':
+                    count[chr] = 1 + count.get(chr, 0)
 
     hanzifreq = sorted(iter(count.items()), key=itemgetter(1), reverse=True)
     result = hanzifreq  # for return
@@ -4504,7 +4489,7 @@ def hanzifreq(filename, size=10, outfile=None, encoding='utf8'):
 
     print('\n'.join(['%s\t%s' % (chr, times) for chr, times in hanzifreq])) 
     if outfile:
-        with codecs.open(outfile, mode='w', encoding='utf-8') as outFile:
+        with open(outfile, mode='w', encoding='utf-8', newline='') as outFile:
             outFile.write('\n'.join(['%s,%s' % (chr, times) for chr, times in hanzifreq]))
     
     print('Done! Elapsed %s seconds.' % (time()-begin))
@@ -6436,6 +6421,28 @@ def office_pdf_from_docx(input,output=None,keep_active=False):
     convert(input,output,keep_active)
 #endregion office_pdf_from_docx
 
+#region _office_convert
+def _office_convert(inputfile, outputdir, extension):
+    """Convert one file, or every file matching a wildcard, with headless LibreOffice."""
+    import shlex, subprocess
+
+    # TODO: Provide support for more platforms
+    if sys.platform == 'darwin':
+        libreoffice='/Applications/LibreOffice.app/Contents/MacOS/soffice'
+    else:
+        libreoffice='libreoffice'
+
+    # expand wildcards here, because the shell does not expand them in a quoted path
+    files = fullpath(inputfile.strip("'").strip('"'))
+    if isinstance(files, str): files = [files]
+    if not files or not os.path.exists(files[0]):
+        raise FileNotFoundError(f"No file matches {inputfile!r}")
+    outputdir = os.path.dirname(files[0]) if outputdir is None else fullpath(outputdir.strip("'").strip('"'))
+    args = [libreoffice, '--headless', '--convert-to', extension, '--outdir', outputdir] + files
+    # not esp(), which would replace $name or {name} in a file name
+    execute(subprocess.list2cmdline(args) if os.name == 'nt' else shlex.join(args))
+#endregion _office_convert
+
 #region office_pdf_from
 def office_pdf_from(inputfile,outputdir=None):
     """Convert documents to PDF using headless LibreOffice.
@@ -6447,18 +6454,7 @@ def office_pdf_from(inputfile,outputdir=None):
     outputfile will be the same name with .pdf
     some format will be different due to libreoffice's rendering
     """
-    import sys, os, subprocess
-
-    # TODO: Provide support for more platforms
-    if sys.platform == 'darwin':
-        libreoffice=os.path.expanduser('/Applications/LibreOffice.app/Contents/MacOS/soffice')
-    else:
-        libreoffice='libreoffice'
-
-    if outputdir is None: outputdir=splitpath(inputfile)[0]
-    args = [libreoffice, '--headless', '--convert-to', 'pdf', '--outdir', outputdir, inputfile]
-    # subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
-    esp(' '.join(args))
+    _office_convert(inputfile,outputdir,'pdf')
 #endregion office_pdf_from
 
 #region office_doc2docx
@@ -6469,21 +6465,10 @@ def office_doc2docx(inputfile,outputdir=None):
     call libreoffice headless mode to convert to docx
     inputfile: single file, or *.doc
     outputdir: if none, same directory as inputfile
-    outputfile will be the same name with .pdf
+    outputfile will be the same name with .docx
     some format will be different due to libreoffice's rendering
     """
-    import sys, os, subprocess
-
-    # TODO: Provide support for more platforms
-    if sys.platform == 'darwin':
-        libreoffice=os.path.expanduser('/Applications/LibreOffice.app/Contents/MacOS/soffice')
-    else:
-        libreoffice='libreoffice'
-
-    if outputdir is None: outputdir=splitpath(inputfile)[0]
-    args = [libreoffice, '--headless', '--convert-to', 'docx', '--outdir', outputdir, inputfile]
-    # subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
-    esp(' '.join(args))
+    _office_convert(inputfile,outputdir,'docx')
 #endregion office_doc2docx
 
 #region office_pdf_unlock
@@ -6501,6 +6486,8 @@ def office_pdf_unlock(inputpdfs):
         inputpdfs = inputpdfs.split("' '")  
         # strip "" from both ends that might be present from keyboardmaestro
         inputpdfs = [e.strip("'").strip('"') for e in inputpdfs]
+    # Keyboard Maestro's PATH may lack the Homebrew folders
+    gs = which('gs') or which('gs', path='/opt/homebrew/bin:/usr/local/bin') or 'gs'
     for pdf in inputpdfs:
         [path,file,ext]=splitpath(pdf)
         outputpdf=joinpath(path,file+'_unlocked'+ext)
@@ -6508,7 +6495,7 @@ def office_pdf_unlock(inputpdfs):
         # # windows version
         # gswin32c -dSAFER -dBATCH -dNOPAUSE -sDEVICE=pdfwrite -sFONTPATH=%windir%/fonts;xfonts;. -sPDFPassword= -dPDFSETTINGS=/prepress -dPassThroughJPEGImages=true -sOutputFile=OUTPUT.pdf INPUT.pdf
         # https://stackoverflow.com/questions/57787990/strange-error-on-ghostscript-conversion-ps-to-pdf
-        cmd = f"/usr/local/bin/gs -q -dNOPAUSE -dBATCH -sDEVICE=pdfwrite -sOutputFile='{outputpdf}' '{pdf}'"
+        cmd = f"{gs} -q -dNOPAUSE -dBATCH -sDEVICE=pdfwrite -sOutputFile='{outputpdf}' '{pdf}'"
         execute(cmd, False)
 #endregion office_pdf_unlock
 
@@ -6557,13 +6544,13 @@ def office_pdf_crop(inputpdfs,parameters=''):
         # strip "" from both ends that might be present from keyboardmaestro
         inputpdfs = [e.strip("'").strip('"') for e in inputpdfs]
     from pdfCropMargins import crop
+    parameters = parameters.split()
+    # resolve every path before the loop changes the working directory
+    inputpdfs = [os.path.abspath(pdf.strip("'").strip('"')) for pdf in inputpdfs]
     for pdf in inputpdfs:
         # https://github.com/abarker/pdfCropMargins
         # crop defaults to pwd to output the generated file?
-        # strip quotes from applescript input (quoted form of filepath)
-        path=os.path.split( os.path.abspath(pdf.strip("'").strip('"')) )[0]
-        os.chdir(path)
-        parameters = parameters.split(' ') if parameters!='' else []
+        os.chdir(os.path.dirname(pdf))
         # not working for kindle dx..., but works for goodreader
         crop(parameters+[pdf])
 #endregion office_pdf_crop
@@ -6755,6 +6742,7 @@ def office_pdf_autoname(inputpdfs):
                     output.update({float(patt.search(tag["style"]).group(1)): [tag.text.strip()]})
                 i += 1
                 if i>j: break
+            doc.close()  # Windows cannot rename an open file
             # largest font size (title may have multiple lines, therefore join)
             largestfontsize = max(output.keys())
             # ignore if too large (may be a watermark)
@@ -7414,6 +7402,7 @@ def imapget(host, email, password, unread=True, attachments=True, days=None,
     """
     from imap_tools import MailBox, AND
     from datetime import datetime, timedelta
+    import ntpath
 
     # Build server-side search criteria
     criteria = {}
@@ -7432,9 +7421,13 @@ def imapget(host, email, password, unread=True, attachments=True, days=None,
             files = []
             if attachments:
                 for att in msg.attachments:
-                    with open(att.filename, 'wb') as f:
+                    # the sender chooses the name: drop any folder, so the file stays in the working dir
+                    # ntpath handles both / and \ on every system
+                    filename = ntpath.basename(re.sub(r'[\x00-\x1f]', '', att.filename))
+                    if filename in ('', '.', '..'): filename = 'attachment'
+                    with open(filename, 'wb') as f:
                         f.write(att.payload)
-                    files.append(att.filename)
+                    files.append(filename)
             res.append({
                 'subject'     : msg.subject,
                 'message'     : msg.text or msg.html,
@@ -7473,7 +7466,10 @@ def o365auth(id=None, secret=None):
         credentials = (id, secret)
     # https://stackoverflow.com/questions/8469122 
     # readline lifts Maximum characters that can be stuffed into raw_input() in Python
-    import readline 
+    try:
+        import readline
+    except ImportError:
+        pass  # Windows Python does not have it
     from O365 import Account, FileSystemTokenBackend
     # save token to installation directory
     token_backend = FileSystemTokenBackend(token_path=os.path.dirname(os.path.abspath(__file__)), token_filename='o365_token.txt')
@@ -7608,11 +7604,12 @@ def onedrive_copy(source,targetFolder,newname=None,id=None,secret=None):
     newname: new name of target
     if file exists, will override (delete and then copy)
     """
+    import posixpath  # remote paths use / on every system
     source = onedrive_connect(source,id=id,secret=secret)
     try:
         # hide msg: Client Error: 404 Client Error: Not Found for url
         with nooutput():
-            newfile = onedrive_connect(joinpath(targetFolder,newname),id=id,secret=secret)
+            newfile = onedrive_connect(posixpath.join(targetFolder,newname),id=id,secret=secret)
             newfile.delete()
     except:
         pass
@@ -7680,9 +7677,10 @@ def onedrive_upload(local,remote,id=None,secret=None):
     local: a local file path
     remote: a remote file path
     """
-    [remote_folder, name, ext]=splitpath(remote)
+    import posixpath  # remote paths use / on every system
+    remote_folder, name = posixpath.split(remote)
     folder = onedrive_connect(remote_folder,id=id,secret=secret)
-    folder.upload_file(item=local, item_name=name+ext, chunk_size=5242880, upload_in_chunks=False, stream=None, stream_size=None, conflict_handling=None)
+    folder.upload_file(item=local, item_name=name, chunk_size=5242880, upload_in_chunks=False, stream=None, stream_size=None, conflict_handling=None)
     return remote
 #endregion onedrive_upload
 
@@ -7758,7 +7756,7 @@ def onedrive_excel(xlsx,sheet=1,id=None,secret=None):
                 print(row.values)
             # see more: https://github.com/O365/python-o365#excel
     """
-    xlsx = onedrive_connect(xlsx,id=None,secret=secret)
+    xlsx = onedrive_connect(xlsx,id=id,secret=secret)
     
     from O365.excel import WorkBook
     excel_file = WorkBook(xlsx)
@@ -8160,7 +8158,7 @@ def _mouse(init_pos, fin_pos, deviation=25, delay=2):
     from math import ceil, sqrt
     #time parameter
     speed=delay
-    ts = [t/(speed * 100.0) for t in range(speed * 101)]
+    ts = [t/(speed * 100.0) for t in range(speed * 100 + 1)]
     #bezier centre control points between (int(deviation / 2)) and (deviaion) of travel distance, plus or minus at random
     control_1 = (init_pos[0] + choice((-1, 1)) * abs(ceil(fin_pos[0]) - ceil(init_pos[0])) * 0.01 * randint(int(deviation / 2), deviation),
                 init_pos[1] + choice((-1, 1)) * abs(ceil(fin_pos[1]) - ceil(init_pos[1])) * 0.01 * randint(int(deviation / 2), deviation)

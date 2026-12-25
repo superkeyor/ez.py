@@ -118,6 +118,7 @@ if stage == "build":
 '''
 
 
+@unittest.skipIf(os.name == "nt", "publish.sh runs only on macOS and Linux")
 class PublisherTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix="ez publisher tests ")
@@ -205,19 +206,16 @@ class PublisherTests(unittest.TestCase):
         self.assertNotEqual(self.original_version, self.project_version())
         self.assertNotIn("do-not-print", self.log.read_text())
         self.assertIn("--frozen", commands[1]["args"])
-        self.assertIn(f"Distribution version: {self.project_version()}", result.stdout)
-        self.assertIn("Distribution files:", result.stdout)
+        self.assertIn(f"Distribution: {self.project_version()} (", result.stdout)
         self.assertIn(f"ez-{self.project_version()}-py3-none-any.whl", result.stdout)
-        self.assertIn("Locally installed package", result.stdout)
-        self.assertIn("Version: 0.0.7", result.stdout)
-        self.assertIn("Location: /test/local/site-packages", result.stdout)
+        self.assertIn("Local: ez 0.0.7 (/test/local/site-packages)", result.stdout)
 
     def test_app_runs_without_external_shell_script_from_an_unrelated_directory(self):
         (self.root / "publish.sh").unlink()
         result = self.invoke("Publish.app/Contents/Resources/script")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.commands()[-1]["stage"], "pip-show")
-        self.assertIn("Version: 0.0.7", result.stdout)
+        self.assertIn("Local: ez 0.0.7", result.stdout)
 
     def test_failed_build_preserves_previous_release_artifacts(self):
         dist = self.root / "dist"
@@ -281,7 +279,7 @@ class PublisherTests(unittest.TestCase):
     def test_each_command_failure_stops_later_stages(self):
         stages = [
             "version", "build", "publish", "git-add", "git-commit", "git-push",
-            "upgrade", "version-report", "pip-show",
+            "upgrade", "version-report",
         ]
         for stage in stages:
             with self.subTest(stage=stage):
@@ -292,6 +290,12 @@ class PublisherTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 7, result.stderr)
                 self.assertEqual(self.commands()[-1]["stage"], stage)
                 self.assertNotIn("local upgrades completed.", result.stdout)
+
+    def test_local_version_report_failure_does_not_fail_a_finished_release(self):
+        self.environment["EZ_FAIL_STAGE"] = "pip-show"
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.commands()[-1]["stage"], "pip-show")
 
     def test_missing_upgrade_helper_fails_before_upload(self):
         (self.home / ".bash_profile").write_text("")

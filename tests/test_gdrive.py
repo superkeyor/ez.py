@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 drive = types.ModuleType("ez_drive_helpers")
 drive.os = os
 drive.json = json
-source = ast.parse((ROOT / "ez/ez.py").read_text())
+source = ast.parse((ROOT / "ez/ez.py").read_text(encoding="utf-8"))
 helpers = [node for node in source.body if isinstance(node, ast.FunctionDef)
            and node.name.startswith("_gdrive_")]
 exec(compile(ast.Module(body=helpers, type_ignores=[]), "ez/ez.py", "exec"), vars(drive))
@@ -95,7 +95,8 @@ class AuthenticationTests(unittest.TestCase):
             port=0, access_type="offline", prompt="consent",
         )
         self.assertEqual(self.token.read_text(), self.credentials.to_json())
-        self.assertEqual(self.token.stat().st_mode & 0o777, 0o600)
+        if os.name == "posix":  # Windows has no owner-only mode bits
+            self.assertEqual(self.token.stat().st_mode & 0o777, 0o600)
         self.assertFalse((self.root / "gdrive_secrets.json").exists())
         self.assertFalse((self.root / "settings.yaml").exists())
         self.build.assert_called_once_with(
@@ -334,7 +335,8 @@ class CalendarAuthenticationTests(unittest.TestCase):
         )
         self.calendar.assert_called_once_with("primary", credentials=self.credentials)
         self.assertEqual(self.token.read_bytes(), b"cached-calendar-token")
-        self.assertEqual(self.token.stat().st_mode & 0o777, 0o600)
+        if os.name == "posix":  # Windows has no owner-only mode bits
+            self.assertEqual(self.token.stat().st_mode & 0o777, 0o600)
 
     def test_existing_pickle_token_is_reused_without_browser(self):
         self.token.write_bytes(b"existing-token")
@@ -404,7 +406,7 @@ class DriveFunctionTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory(prefix="ez-drive-functions-")
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name).resolve()
-        source = ast.parse((ROOT / "ez/ez.py").read_text())
+        source = ast.parse((ROOT / "ez/ez.py").read_text(encoding="utf-8"))
         names = {"gauth", "gdownload", "gupload", "gdelete", "gcopy", "gmove", "gls", "gfileid"}
         functions = [node for node in source.body
                      if isinstance(node, ast.FunctionDef) and node.name in names]
@@ -558,6 +560,7 @@ class DriveFunctionTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "list failed"):
             self.call("gls")
 
+    @unittest.skipIf(os.name == "nt", "a Windows file name cannot contain a backslash")
     def test_upload_new_file_preserves_result_and_escapes_query(self):
         self.service.files.return_value.list.return_value.execute.return_value = {"files": []}
         self.service.files.return_value.create.return_value.execute.return_value = {"id": "new"}

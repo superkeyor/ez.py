@@ -1,0 +1,66 @@
+# Test ez on Linux, macOS and Windows. It never publishes; publish.sh does that.
+#
+# Python versions come from scripts/ci_pythons.py:
+#     default: what ez_install_uv would install today. It must pass.
+#     newer: the latest stable Python, if it is newer. A failure shows on its job but does not fail the run.
+# To stay on one default, set the repository variable EZ_PYTHON_DEFAULT (for example 3.14).
+name: tests
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 9 5 * *"  # monthly, on the 5th
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pythons:
+    runs-on: ubuntu-latest
+    outputs:
+      jobs: ${{ steps.choose.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - id: choose
+        env:
+          EZ_PYTHON_DEFAULT: ${{ vars.EZ_PYTHON_DEFAULT }}
+        run: |
+          jobs="$(python3 scripts/ci_pythons.py)"
+          echo "$jobs"
+          echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: pythons
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.pythons.outputs.jobs) }}
+    name: Python ${{ matrix.python }} on ${{ matrix.os }}${{ matrix.optional && ' (information only)' || '' }}
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.optional }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Install dependencies
+        run: |
+          uv venv --python ${{ matrix.python }}
+          uv pip install -r pyproject.toml
+          uv pip list
+      - name: Run tests
+        run: uv run --no-project python -W ignore -m unittest discover -s tests
+
+  # GitHub pauses schedules in public repositories after 60 days without activity.
+  # Enabling the workflow again each month is meant to restart that count.
+  keep-schedule:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method PUT "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/enable"

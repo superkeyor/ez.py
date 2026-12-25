@@ -25,7 +25,11 @@ class RequireTests(unittest.TestCase):
                         and node.name == "require")
         namespace = {"re": re, "subprocess": subprocess, "sys": sys}
         exec(compile(ast.Module(body=[function], type_ignores=[]), "ez/ez.py", "exec"), namespace)
-        cls.require = staticmethod(namespace["require"])
+        cls.quiet_require = staticmethod(namespace["require"])
+
+    def require(self, *args, **kwargs):
+        """Call require with live output, which uses subprocess.call for the installer."""
+        return self.quiet_require(*args, **{"quiet": False, **kwargs})
 
     def setUp(self):
         self.stack = ExitStack()
@@ -60,6 +64,18 @@ class RequireTests(unittest.TestCase):
         self.assertEqual(self.metadata.call_count, 2)
         self.invalidate.assert_called_once()
         self.network.assert_not_called()
+
+    def test_quiet_is_the_default_and_hides_installer_output(self):
+        self.conda_list.side_effect = [subprocess.CompletedProcess([], 0, stdout="noise")]
+        self.assertTrue(self.quiet_require("demo", confirm=False))
+        self.assertEqual(self.conda_list.call_args.args[0][-1], "demo")
+        self.pip.assert_not_called()
+        self.assertEqual(self.output.getvalue(), "")
+
+    def test_quiet_failure_shows_installer_output(self):
+        self.conda_list.side_effect = [subprocess.CompletedProcess([], 1, stdout="reason")]
+        self.assertFalse(self.quiet_require("demo", confirm=False))
+        self.assertIn("reason", self.output.getvalue())
 
     def test_latest_already_current_lets_pip_resolve(self):
         self.metadata.side_effect = None

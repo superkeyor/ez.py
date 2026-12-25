@@ -123,6 +123,7 @@ class Pptx2mdTests(unittest.TestCase):
         recognize = Mock(return_value="Recognized picture text")
         failed_dir = self.source.parent / "failed-images"
         with patch.dict(self.namespace, {
+                "_md_check_ocr_platform": Mock(),
                 "_md_require_vision": Mock(),
                 "_md_vision_ocr": recognize,
         }):
@@ -141,7 +142,7 @@ class Pptx2mdTests(unittest.TestCase):
         self.assertEqual(recognize.call_args.args[2], "english")
         self.assertEqual(recognize.call_args.kwargs["failed_dir"], str(failed_dir))
         self.assertTrue(recognize.call_args.kwargs["overwrite"])
-        self.assertIn(str(self.source), recognize.call_args.args[3])
+        self.assertIn(repr(str(self.source)), recognize.call_args.args[3])
         self.assertFalse(failed_dir.exists())
 
     def test_pptx_ocr_respects_picture_crop_and_later_opaque_cover(self):
@@ -440,6 +441,7 @@ class Pptx2mdTests(unittest.TestCase):
         recognize = Mock(return_value="Fast recognized text")
         failed_dir = self.source.parent / "failed-images"
         with (patch.dict(self.namespace, {
+                "_md_check_ocr_platform": Mock(),
                 "_md_require_vision": Mock(),
                 "_md_vision_ocr": recognize,
         }), redirect_stdout(io.StringIO()) as output):
@@ -458,6 +460,7 @@ class Pptx2mdTests(unittest.TestCase):
         self.add_image_to_first_slide()
         recognize = Mock(return_value="Chinese recognized text")
         with (patch.dict(self.namespace, {
+                "_md_check_ocr_platform": Mock(),
                 "_md_require_vision": Mock(),
                 "_md_vision_ocr": recognize,
         }), redirect_stdout(io.StringIO())):
@@ -763,7 +766,7 @@ class Pptx2mdTests(unittest.TestCase):
         self.assertEqual(status, 0)
         warning = errors.getvalue()
         self.assertIn("pptx2md: warning:", warning)
-        self.assertIn(str(self.source), warning)
+        self.assertIn(repr(str(self.source)), warning)
         self.assertIn("slide 1", warning)
         self.assertIn("picture 'Picture 3'", warning)
         self.assertIn("zero-dimensioned image", warning)
@@ -964,6 +967,7 @@ class OfficeOcrTests(unittest.TestCase):
         recognize = Mock(return_value="Word image text")
         failed_dir = self.root / "failed-images"
         with patch.dict(self.namespace, {
+                "_md_check_ocr_platform": Mock(),
                 "_md_require_vision": Mock(),
                 "_md_vision_ocr": recognize,
         }), redirect_stdout(io.StringIO()) as output:
@@ -974,7 +978,7 @@ class OfficeOcrTests(unittest.TestCase):
         self.assertIn("Word image text", markdown)
         self.assertIn("\n[Image OCR]", markdown)
         recognize.assert_called_once()
-        self.assertIn(str(source), recognize.call_args.args[3])
+        self.assertIn(repr(str(source)), recognize.call_args.args[3])
         self.assertEqual(recognize.call_args.kwargs["failed_dir"], str(failed_dir))
         self.assertTrue(recognize.call_args.kwargs["overwrite"])
 
@@ -992,6 +996,7 @@ class OfficeOcrTests(unittest.TestCase):
         recognize = Mock(return_value="Spreadsheet image text")
         failed_dir = self.root / "failed-images"
         with patch.dict(self.namespace, {
+                "_md_check_ocr_platform": Mock(),
                 "_md_require_vision": Mock(),
                 "_md_vision_ocr": recognize,
         }), redirect_stdout(io.StringIO()) as output:
@@ -1003,7 +1008,7 @@ class OfficeOcrTests(unittest.TestCase):
         self.assertIn("### OCR from image near B2", markdown)
         self.assertIn("Spreadsheet image text", markdown)
         recognize.assert_called_once()
-        self.assertIn(str(source), recognize.call_args.args[3])
+        self.assertIn(repr(str(source)), recognize.call_args.args[3])
         self.assertEqual(recognize.call_args.kwargs["failed_dir"], str(failed_dir))
         self.assertTrue(recognize.call_args.kwargs["overwrite"])
 
@@ -1046,7 +1051,7 @@ class OfficeOcrTests(unittest.TestCase):
             )
         self.assertIn("## Sheet", markdown)
         self.assertEqual(len(caught), 1)
-        self.assertIn(str(broken_source), str(caught[0].message))
+        self.assertIn(repr(str(broken_source)), str(caught[0].message))
         self.assertIn("worksheet 'Sheet', image near B2", str(caught[0].message))
         self.assertIn("invalid or unreadable", str(caught[0].message))
         saved_image = failed_dir / "broken-Sheet-B2.bmp"

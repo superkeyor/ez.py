@@ -16,7 +16,7 @@ REAL_VAULT = ez.secrets._vault
 FAKE_EP = """#!/bin/sh
 echo "$*" >> "$FAKE_EP_LOG"
 if [ -n "$FAKE_EP_FAIL" ]; then echo "no client key" >&2; exit 1; fi
-if [ "$2" = "--print" ]; then echo "EMAIL=fa**"; exit 0; fi
+if [ "$1" = "print" ]; then echo "EMAIL=fa**"; exit 0; fi
 if [ "$2" = "other" ]; then export TOKEN=other-token; fi
 shift 3
 EMAIL=fake@example.test GSHEET_KEY='{"k": 1}' ODD='{abc123' exec "$@"
@@ -74,7 +74,7 @@ class EpTests(EzTestCase):
         run = self.patch(ez.secrets, "run_program", side_effect=lambda args, **options: run_program(args, capture_output=True, **options))
         self.assertIsNone(ez.ep())
         self.assertEqual(run.call_count, 1)
-        self.assertEqual(self.calls(), ["run --print ez"])
+        self.assertEqual(self.calls(), ["print ez"])
 
 
 class KeychainTests(EzTestCase):

@@ -50,7 +50,7 @@ def ep(name: str | None = None, file: str = "ez") -> Any:
         program = _ep_program()
         if program is None:
             raise FileNotFoundError("ep was not found")
-        run_program([program, "run", "--print", file], check=True)
+        run_program([program, "print", file], check=True)
         return None
     values, problem = _vault(file)
     value = values.get(name) or os.environ.get(name)

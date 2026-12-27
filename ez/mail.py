@@ -38,8 +38,8 @@ def _addresses(value):
     return [formataddr(person) for person in found]
 
 
-def _message(sender, to, subject, content, attachments, cc):
-    """Build the mail. The HTML part keeps the line breaks of the content; the plain part is the content itself."""
+def _message(sender, to, subject, body, text, attachments, cc):
+    """Build the mail. The plain part is the text or body itself; the HTML part keeps its line breaks, and shows text as it is."""
     from email.message import EmailMessage
     from email.utils import formatdate, make_msgid
     import mimetypes
@@ -50,7 +50,8 @@ def _message(sender, to, subject, content, attachments, cc):
         if people:
             message[name] = ", ".join(people)
     message["Date"], message["Message-ID"] = formatdate(localtime=True), make_msgid(domain=sender.rpartition("@")[2] or None)
-    message.set_content(content or "")
+    content = body if text is None else html.escape(text)
+    message.set_content((body if text is None else text) or "")
     message.add_alternative("<div>" + (content or "").replace("\r\n", "\n").replace("\n", "<br>") + "</div>", subtype="html")
     for path in attachments:
         path = absolute(path)
@@ -122,11 +123,10 @@ class Mail:
             text = traceback.format_exc()
         if subject is None:
             subject = f"{os.path.splitext(sys.argv[0])[0]} Error!"
-        content = body if text is None else html.escape(text)
         people = [_addresses(value) for value in (to, cc, bcc)]
         if not any(people):
             raise ValueError("A mail needs an address.")
-        message = _message(self.email, people[0], subject, content, as_list(attachments or []), people[1])
+        message = _message(self.email, people[0], subject, body, text, as_list(attachments or []), people[1])
         server = _smtp(self.smtp, self.email, self._password)
         try:
             server.send_message(message, to_addrs=[address for group in people for address in group])

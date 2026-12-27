@@ -297,7 +297,7 @@ def office_pdf_unlock(path: Paths) -> None:
     import pymupdf
     for file in _files(path):
         with _open_pdf(file) as document:
-            _save_pdf(document, _beside(file, suffix="_unlocked"), encryption=pymupdf.PDF_ENCRYPT_NONE)
+            _save_pdf(document, _beside(file, suffix="_unlocked"), encryption=pymupdf.PDF_ENCRYPT_NONE)  # type: ignore[attr-defined]  # pymupdf adds it at run time
 
 
 def _ink(page):

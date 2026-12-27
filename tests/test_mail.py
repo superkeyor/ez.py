@@ -44,6 +44,7 @@ class SendTests(EzTestCase):
     def test_text_is_shown_as_it_is(self):
         mail, _ = self.sent("a@example.test", "Hi", "ignored", text="a < b")
         self.assertIn("a &lt; b", mail.get_body(("html",)).get_content())
+        self.assertEqual(mail.get_body(("plain",)).get_content().strip(), "a < b")
 
     def test_names_with_a_comma(self):
         mail, people = self.sent(['"Doe, Ann" <a@example.test>; b@example.test, '], "Hi", "x", cc="中文 <c@example.test>")

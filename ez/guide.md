@@ -184,7 +184,7 @@ ez.DBox().download("/folder/data.json")
 ez.setclip("text"); ez.getclip()
 ez.send("cmd+s")                                      # keys; ez.send(text="abc") types a text exactly
 ez.click(200, 300)
-ez.opens("a.pdf")
+ez.open("a.pdf")
 ```
 
 ## For agents

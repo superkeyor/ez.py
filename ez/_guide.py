@@ -24,7 +24,7 @@ _TOPICS = (
      "office_pdf_bookmarkrm office_pdf_autoname"),
     ("Convert to Markdown and GIF", "docx2md pptx2md xlsx2md pdf2md pdfann2md pdf2gif img2gif"),
     ("Clipboard, keys and mouse", "setclip getclip send click scroll position"),
-    ("Open files, and Mac apps", "opens vx cf applescript_finder_alias applescript_preview_moveactive"),
+    ("Open files, and Mac apps", "open vx cf applescript_finder_alias applescript_preview_moveactive"),
     ("Keyboard Maestro", "runkm getkmvar setkmvar msgbox menubar"),
     ("Google and Dropbox", "GDrive GSheet GCal DBox"),
     ("Mail", "gmail gmailget ymail ymailget Mail"),

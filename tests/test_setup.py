@@ -89,7 +89,7 @@ class BuiltArtifactTests(unittest.TestCase):
             for name in names
         ))
         self.assertEqual({name for name in names if name.startswith("ez/") and name != "ez/"},
-                         {f"ez/{path.name}" for path in (ROOT / "ez").iterdir() if path.suffix in (".py", ".md")})
+                         {f"ez/{path.name}" for path in (ROOT / "ez").iterdir() if path.suffix in (".py", ".md", ".typed")})
         entries = configparser.ConfigParser()
         entries.read_string(self.wheel.read(f"{self.info}/entry_points.txt").decode())
         self.assertEqual(dict(entries["console_scripts"]), self.project["scripts"])

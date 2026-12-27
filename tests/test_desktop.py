@@ -66,17 +66,17 @@ class ClipboardTests(ProgramCase):
 
 
 class OpenTests(ProgramCase):
-    def test_opens(self):
+    def test_open(self):
         self.system(mac=True)
-        ez.opens(["a b.txt", self.path("c.txt")])
+        ez.open(["a b.txt", self.path("c.txt")])
         self.system()
-        ez.opens("d.txt")
+        ez.open("d.txt")
         self.assertEqual([program for program, _ in self.programs],
                          [["open", self.path("a b.txt")], ["open", self.path("c.txt")], ["xdg-open", self.path("d.txt")]])
 
     def test_vx(self):
         opened = []
-        self.patch(ez.desktop, "opens", opened.append)
+        self.patch(ez.desktop, "open", opened.append)
         ez.vx(pd.DataFrame({"a": [7]}))
         self.addCleanup(os.unlink, opened[0])
         self.assertEqual(openpyxl.load_workbook(opened[0]).active["B2"].value, 7)

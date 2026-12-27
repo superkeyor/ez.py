@@ -152,7 +152,7 @@ def position() -> tuple:
 # ---------------------------------------------------------------- open files
 
 @typed
-def opens(path: Paths) -> None:
+def open(path: Paths) -> None:
     """Open one or more files with their usual app."""
     for item in map(absolute, as_list(path)):
         if WINDOWS:
@@ -167,7 +167,7 @@ def vx(df: Any) -> None:
     descriptor, path = tempfile.mkstemp(suffix=".xlsx")
     os.close(descriptor)
     df.to_excel(path)
-    opens(path)
+    open(path)
 
 
 # ---------------------------------------------------------------- Keyboard Maestro

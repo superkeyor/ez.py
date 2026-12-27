@@ -87,7 +87,7 @@ iff(expression: Any, result1: Any, result2: Any) -> Any
 img2gif(images: list | tuple, out: PathArg='animation.gif', crop: list | tuple | None=None, duration: Real | list | tuple=300, loop: Whole=0) -> None
 intersect(items1: Any, items2: Any) -> list
 isdir = os.path.isdir
-isempty(s: Any) -> bool
+isempty(x: Any) -> bool
 isfile = os.path.isfile
 class JDict
     update(self, theDict=(), **more)
@@ -119,7 +119,7 @@ class Moment
     parse(cls, value, format: str | None=None, tz: str | None=None, unit: str='s') -> Moment
 msgbox(msg: Any) -> None
 mv(src: Paths, dest: Paths, debug: Flag=False) -> None
-num(s: Any, force: Flag=True) -> Any
+num(x: Any, force: Flag=True) -> Any
 office_pdf_autoname(path: Paths) -> None
 office_pdf_bookmarkrm(path: Paths) -> None
 office_pdf_compress(path: Paths) -> None
@@ -129,7 +129,7 @@ office_pdf_merge(path: Paths, order: str | list | tuple | None=None, out: PathAr
 office_pdf_unlock(path: Paths) -> None
 office_replace(path: PathArg, changes: dict, out: PathArg | None=None) -> None
 office_replace_font(path: PathArg, changes: dict, out: PathArg | None=None) -> None
-opens(path: Paths) -> None
+open(path: Paths) -> None
 parentdir(path: PathArg) -> str
 pause() -> bool
 pdf2gif(path: PathArg, out: PathArg='animation.gif', dpi: Whole=300, crop: list | tuple | None=None, duration: Real | list | tuple=300, loop: Whole=0) -> None
@@ -143,8 +143,8 @@ pr = parentdir
 pwd = os.getcwd
 readj(path: PathArg='data.json', **options) -> Any
 readk(path: PathArg='data.pickle') -> Any
-readp(path: PathArg, **options) -> Any
-readplist(plist: list | tuple, ignore_index: Flag=False, **options) -> Any
+readp(path: PathArg, **options) -> DataFrame
+readplist(paths: list | tuple, ignore_index: Flag=False, **options) -> DataFrame
 readt(path: PathArg) -> list
 readx(path: PathArg, sheet: Whole | str=0, r: Whole | list | tuple | None=_From([1]), c: Whole | list | tuple | None=None) -> Any
 realpath = os.path.realpath
@@ -158,12 +158,12 @@ rscript(code: str | Template, capture: Flag=False, *, redirect: PathArg | None=N
 run(cmd: str | Template | list | tuple, capture: Flag=False, *, redirect: PathArg | None=None, show: Flag=False, shell: str='bash', debug: Flag=False) -> int | str
 runkm(uuid: str, timeout: Whole=3600) -> None
 savej(data: Any, path: PathArg='data.json', indent: Whole | None=4, **options) -> None
-savek(obj: Any, path: PathArg='data.pickle') -> None
-savep(df: Any, path: PathArg, **options) -> None
-savet(lines: Items, path: PathArg='data.txt') -> None
-savew(lines: Items | str, path: PathArg='data.docx', heading: str | None=None, heading_level: Whole=1) -> None
-savex(data: Any, path: PathArg, header: list | tuple | None=None, delimiter: str=',', sheet: str='Sheet1') -> None
-savexlist(xlist: list | tuple, path: PathArg='Data.xlsx', date_format: str | None=None, datetime_format: str | None=None, mode: str='w', **options) -> None
+savek(data: Any, path: PathArg='data.pickle') -> None
+savep(data: DataFrame, path: PathArg, **options) -> None
+savet(data: Items, path: PathArg='data.txt') -> None
+savew(data: Items | str, path: PathArg='data.docx', heading: str | None=None, heading_level: Whole=1) -> None
+savex(data: Items, path: PathArg, header: list | tuple | None=None, delimiter: str=',', sheet: str='Sheet1') -> None
+savexlist(data: list[DataFrame] | tuple[DataFrame, ...], path: PathArg='Data.xlsx', date_format: str | None=None, datetime_format: str | None=None, mode: str='w', **options) -> None
 scroll(dx: Real, dy: Real) -> None
 send(*keys: str, text: str | None=None, delay: Real | list | tuple=(0.025, 0.25), times: Whole=1) -> None
 setclip(content: Any) -> None
@@ -177,7 +177,7 @@ splitext = os.path.splitext
 splitpath(path: PathArg | list | tuple) -> list
 trash(path: Paths) -> None
 tree(path: PathArg='.', sum: Flag=True, save: PathArg | None=None, sort: Flag=True, case: Flag=True) -> None
-trim(s: str, how: Whole=4, chars: str | None=None) -> str
+trim(x: str, how: Whole=4, chars: str | None=None) -> str
 union(items1: Any, items2: Any) -> list
 unique(items: Any) -> list
 ver(package: str='python') -> None

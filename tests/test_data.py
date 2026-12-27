@@ -76,6 +76,16 @@ class SpreadsheetTests(EzTestCase):
         self.assertEqual(Path("a.csv").read_bytes().count(b"\n"), 2)
         self.assertNotIn(b"\r\r\n", Path("a.csv").read_bytes())
 
+    def test_saving_the_wrong_kind_of_data_says_what_is_needed(self):
+        import pandas as pd
+        frame = pd.DataFrame({"a": [1]})
+        for function, data, path in ((ez.savep, [1], "a.par"), (ez.savexlist, [[1]], "a.xlsx"), (ez.savexlist, frame, "a.xlsx"),
+                                     (ez.savex, frame, "a.xlsx"), (ez.savex, 5, "a.xlsx"), (ez.savet, 5, "a.txt")):
+            with self.subTest(function=function.__name__, data=type(data).__name__):
+                with self.assertRaisesRegex(TypeError, f"{function.__name__}: data should be"):
+                    function(data, path)
+                self.assertFalse(ez.exists(path))
+
     def test_savex_takes_the_data_first_and_names_the_sheet(self):
         ez.savex(ROWS, "a.xlsx", sheet="Feb")
         self.assertEqual(ez.readx("a.xlsx", "Feb"), ez.readx("a.xlsx", 0))

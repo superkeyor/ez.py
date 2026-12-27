@@ -11,7 +11,7 @@ import re
 import time
 from typing import Any
 
-from ._core import Flag, Items, PathArg, Real, Whole, absolute, replace_file, typed
+from ._core import DataFrame, Flag, Items, PathArg, Real, Whole, absolute, replace_file, typed
 from .files import ls
 from .values import JDict
 
@@ -26,9 +26,9 @@ def readt(path: PathArg) -> list:
 
 
 @typed
-def savet(lines: Items, path: PathArg = "data.txt") -> None:
+def savet(data: Items, path: PathArg = "data.txt") -> None:
     """Save a list of lines as a text file. The lines need no line breaks. An existing file is replaced."""
-    text = "\n".join(lines) + "\n"
+    text = "\n".join(data) + "\n"
     with open(absolute(path), "w", encoding="utf-8") as stream:
         stream.write(text)
 
@@ -72,19 +72,19 @@ def readk(path: PathArg = "data.pickle") -> Any:
 
 
 @typed
-def savek(obj: Any, path: PathArg = "data.pickle") -> None:
+def savek(data: Any, path: PathArg = "data.pickle") -> None:
     """Save any Python object as a pickle file. An existing file is replaced."""
     import pickle
-    content = pickle.dumps(obj, protocol=pickle.HIGHEST_PROTOCOL)
+    content = pickle.dumps(data, protocol=pickle.HIGHEST_PROTOCOL)
     with open(absolute(path), "wb") as stream:
         stream.write(content)
 
 
 @typed
-def savew(lines: Items | str, path: PathArg = "data.docx", heading: str | None = None, heading_level: Whole = 1) -> None:
+def savew(data: Items | str, path: PathArg = "data.docx", heading: str | None = None, heading_level: Whole = 1) -> None:
     """Save lines as a Word document, one paragraph for each. An existing file is replaced.
 
-    lines: a list, or a text with several lines.
+    data: a list of lines, or a text with several lines.
     heading: a heading above them; heading_level 0 is the title, 1 to 9 are headings.
     """
     import docx
@@ -92,7 +92,7 @@ def savew(lines: Items | str, path: PathArg = "data.docx", heading: str | None =
     document = docx.Document()
     if heading:
         document.add_heading(heading, heading_level)
-    for line in lines.splitlines() if isinstance(lines, str) else lines:
+    for line in data.splitlines() if isinstance(data, str) else data:
         document.add_paragraph(_CONTROL.sub(" ", line).rstrip("\n"))
     document.save(absolute(path))
 
@@ -176,7 +176,7 @@ def _cell(value):
 
 
 @typed
-def savex(data: Any, path: PathArg, header: list | tuple | None = None, delimiter: str = ",", sheet: str = "Sheet1") -> None:
+def savex(data: Items, path: PathArg, header: list | tuple | None = None, delimiter: str = ",", sheet: str = "Sheet1") -> None:
     """Save rows as an Excel (.xlsx) or CSV file. An existing file is replaced.
 
     data: a list of rows, each a list. In Excel, numbers and dates keep their type, and a text that starts with = is a formula.
@@ -199,7 +199,7 @@ def savex(data: Any, path: PathArg, header: list | tuple | None = None, delimite
 
 
 @typed
-def savexlist(xlist: list | tuple, path: PathArg = "Data.xlsx", date_format: str | None = None, datetime_format: str | None = None,
+def savexlist(data: list[DataFrame] | tuple[DataFrame, ...], path: PathArg = "Data.xlsx", date_format: str | None = None, datetime_format: str | None = None,
               mode: str = "w", **options) -> None:
     """Save pandas dataframes in one Excel file, on Sheet1, Sheet2 and so on. An existing file is replaced.
 
@@ -209,30 +209,30 @@ def savexlist(xlist: list | tuple, path: PathArg = "Data.xlsx", date_format: str
     """
     import pandas as pd
     with pd.ExcelWriter(absolute(path), engine="openpyxl", date_format=date_format, datetime_format=datetime_format, mode=mode) as writer:
-        for number, frame in enumerate(xlist, 1):
+        for number, frame in enumerate(data, 1):
             frame.to_excel(writer, sheet_name=f"Sheet{number}", **options)
 
 
 # ---------------------------------------------------------------- Parquet
 
 @typed
-def readp(path: PathArg, **options) -> Any:
+def readp(path: PathArg, **options) -> DataFrame:
     """Read a Parquet file as a pandas dataframe. options: for pandas.read_parquet."""
     import pandas as pd
     return pd.read_parquet(absolute(path), **options)
 
 
 @typed
-def savep(df: Any, path: PathArg, **options) -> None:
+def savep(data: DataFrame, path: PathArg, **options) -> None:
     """Save a pandas dataframe as a Parquet file. An existing file is replaced. options: for pandas.DataFrame.to_parquet."""
-    df.to_parquet(absolute(path), **options)
+    data.to_parquet(absolute(path), **options)
 
 
 @typed
-def readplist(plist: list | tuple, ignore_index: Flag = False, **options) -> Any:
+def readplist(paths: list | tuple, ignore_index: Flag = False, **options) -> DataFrame:
     """Read several Parquet files as one pandas dataframe. ignore_index: number the rows anew. options: as in readp."""
     import pandas as pd
-    return pd.concat([readp(path, **options) for path in plist], ignore_index=bool(ignore_index))
+    return pd.concat([readp(path, **options) for path in paths], ignore_index=bool(ignore_index))
 
 
 @typed

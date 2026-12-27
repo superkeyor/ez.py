@@ -30,7 +30,7 @@ Names:
 - `office_ACTION` changes an Office file, `office_pdf_ACTION` a PDF, `KIND2KIND` converts. These, the classes and `ep` go into `__all__`; short names never do.
 - A cloud service is a class: `GDrive().upload(...)`. The same action has the same name in each: `ls download upload copy move delete`.
 - A module never has the name of a public function.
-- Arguments, the same everywhere: `path folder src dest out items cmd pattern regex debug overwrite file_id folder_id name package`. One argument has one meaning, and a result one type.
+- Arguments, the same everywhere: `path folder src dest data out items cmd pattern regex debug overwrite file_id folder_id name package`. One argument has one meaning, and a result one type.
 
 Code:
 - Every public function: `@typed`, type hints, and help with a first line, examples or arguments, and what it returns. The hints must allow what scripts really pass: use `PathArg Paths Items Flag Whole Real` from `_core.py`.

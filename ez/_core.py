@@ -12,7 +12,7 @@ from pathlib import Path, PurePath
 import subprocess
 import sys
 import tomllib
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 # Type hints for @typed. They allow what scripts really pass, such as a tuple for a list or a numpy number.
 type PathArg = str | PurePath
@@ -20,11 +20,20 @@ type Paths = str | PurePath | list | tuple | set
 type Items = list | tuple | set
 type Flag = bool | int
 if TYPE_CHECKING:
+    from pandas import DataFrame
     type Whole = int
     type Real = float
 else:
     Whole = numbers.Integral
     Real = numbers.Real
+
+    class DataFrame:
+        """A pandas dataframe. Loads pandas at the first check, not when ez is imported."""
+        @classmethod
+        def __get_pydantic_core_schema__(cls, source, handler):
+            import pandas as pd
+            from pydantic_core import core_schema
+            return core_schema.is_instance_schema(pd.DataFrame)
 
 
 def _checker(function):
@@ -52,7 +61,7 @@ def _type_at(problem, args, kwargs):
     return type(kwargs.get(place, problem["input"]) if isinstance(place, str) else problem["input"]).__name__
 
 
-def typed(function):
+def typed[F: Callable](function: F) -> F:
     """Check a public function's arguments and result against its type hints; values are never converted or copied.
 
     pydantic loads at the first checked call, so that importing ez stays fast.
@@ -85,7 +94,7 @@ def typed(function):
         if checks[1] is not None:
             check(checks[1], result)
         return result
-    return wrapper
+    return wrapper  # type: ignore[return-value]
 
 
 # ---------------------------------------------------------------- simulation mode

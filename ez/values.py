@@ -34,32 +34,32 @@ def round2(x: Real, y: Whole | None = None) -> Real:
 
 
 @typed
-def num(s: Any, force: Flag = True) -> Any:
+def num(x: Any, force: Flag = True) -> Any:
     """Convert a value to a number: num("3") is 3, num("3.7") is 3.7. A number stays as it is.
 
     force: return pandas.NA if it is not a number; otherwise raise ValueError.
     """
-    for kind in (int, float) if isinstance(s, (str, bytes, numbers.Integral)) else (float,):
+    for kind in (int, float) if isinstance(x, (str, bytes, numbers.Integral)) else (float,):
         try:
-            return kind(s)
+            return kind(x)
         except (TypeError, ValueError, OverflowError):
             pass
     if force:
         import pandas as pd
         return pd.NA
-    raise ValueError(f"This is not a number: {s!r}")
+    raise ValueError(f"This is not a number: {x!r}")
 
 
 @typed
-def isempty(s: Any) -> bool:
+def isempty(x: Any) -> bool:
     """Tell whether a value is None, a missing number (NaN, NA), or has nothing in it, such as "" and []. 0 and False are not empty."""
-    if s is None:
+    if x is None:
         return True
     try:
-        return len(s) == 0
+        return len(x) == 0
     except TypeError:
         import pandas as pd
-        return bool(pd.isna(s))
+        return bool(pd.isna(x))
 
 
 @typed

@@ -19,7 +19,7 @@ import urllib.parse as urlparse
 
 from .data import (mergep, readj, readk, readp, readplist, readt, readx, retry, rget, savej, savek, savep, savet, savew, savex, savexlist,
                    writej, writek, writep, writet, writew, writex, writexlist, xlcolconv)
-from .desktop import (applescript_finder_alias, applescript_preview_moveactive, cf, click, getclip, getkmvar, menubar, msgbox, opens,
+from .desktop import (applescript_finder_alias, applescript_preview_moveactive, cf, click, getclip, getkmvar, menubar, msgbox, open,
                       position, runkm, scroll, send, setclip, setkmvar, vx)
 from .dropbox import DBox
 from .files import (abspath, basename, cd, cleanpath, clorox, clx, cp, csd, csf, cwd, dirname, exists, expanduser, extpath, fls, flsd,

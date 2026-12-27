@@ -1,35 +1,32 @@
-import ast
+"""ez.require: install packages. The installers are faked."""
+
 from contextlib import ExitStack, redirect_stdout
 import importlib.metadata as md
 import io
 import json
-from pathlib import Path
-import re
 import subprocess
 import sys
 import unittest
-from unittest.mock import patch
-import warnings
+from unittest.mock import Mock, patch
 
 
-ROOT = Path(__file__).resolve().parents[1]
+from support import ez
+import ez.shell
 
 
 class RequireTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", SyntaxWarning)
-            tree = ast.parse((ROOT / "ez/ez.py").read_text(encoding="utf-8"))
-        function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
-                        and node.name == "require")
-        namespace = {"re": re, "subprocess": subprocess, "sys": sys}
-        exec(compile(ast.Module(body=[function], type_ignores=[]), "ez/ez.py", "exec"), namespace)
-        cls.quiet_require = staticmethod(namespace["require"])
+    def quiet_require(self, *args, **kwargs):
+        return ez.require(*args, **kwargs)
 
     def require(self, *args, **kwargs):
-        """Call require with live output, which uses subprocess.call for the installer."""
-        return self.quiet_require(*args, **{"quiet": False, **kwargs})
+        """Call require with live output."""
+        return ez.require(*args, **{"quiet": False, **kwargs})
+
+    def run_program(self, args, **options):
+        """Stand in for _core.run_program: self.conda_list if the output is captured, otherwise self.pip."""
+        if "stdout" in options or "capture_output" in options:
+            return self.conda_list(args, **options)
+        return subprocess.CompletedProcess(args, self.pip(args))
 
     def setUp(self):
         self.stack = ExitStack()
@@ -39,13 +36,15 @@ class RequireTests(unittest.TestCase):
         self.metadata = self.stack.enter_context(patch("importlib.metadata.version"))
         self.metadata.side_effect = [md.PackageNotFoundError(), "2.0"]
         self.network = self.stack.enter_context(patch("urllib.request.urlopen"))
-        self.pip = self.stack.enter_context(patch("subprocess.call", return_value=0))
+        self.pip = Mock(return_value=0)
+        self.conda_list = Mock()
+        self.stack.enter_context(patch.object(ez.shell, "run_program", self.run_program))
+        self.stack.enter_context(patch.object(ez.shell, "_pip", lambda: [sys.executable, "-m", "pip", "install", "--upgrade"]))
         self.prompt = self.stack.enter_context(patch("builtins.input", return_value=""))
         self.invalidate = self.stack.enter_context(patch("importlib.invalidate_caches"))
         self.stack.enter_context(patch.dict("os.environ", {"CONDA_EXE": "/mock/conda"}))
         self.conda_environment = self.stack.enter_context(patch("os.path.isdir", return_value=True))
         self.conda_path = self.stack.enter_context(patch("shutil.which", return_value="/path/conda"))
-        self.conda_list = self.stack.enter_context(patch("subprocess.run"))
         self.conda_list.side_effect = [
             subprocess.CompletedProcess([], 0, stdout="[]"),
             subprocess.CompletedProcess([], 0, stdout='[{"name": "ffmpeg", "version": "2.0"}]'),
@@ -122,10 +121,9 @@ class RequireTests(unittest.TestCase):
         self.assertFalse(self.require("demo", "2.0"))
         self.pip.assert_not_called()
 
-    def test_latest_python_311_keeps_compatible_pysubs2_without_pin(self):
+    def test_latest_keeps_what_pip_finds_compatible(self):
         self.metadata.side_effect = ["1.8.1", "1.8.1"]
-        with patch.object(sys, "version_info", (3, 11, 0)):
-            self.assertTrue(self.require("pysubs2", confirm=False))
+        self.assertTrue(self.require("pysubs2", confirm=False))
         self.pip.assert_called_once_with(
             [sys.executable, "-m", "pip", "install", "--upgrade", "pysubs2"]
         )
@@ -172,7 +170,7 @@ class RequireTests(unittest.TestCase):
             ("https://example.com/demo.whl", "latest"), (None, "latest"),
             ("demo", 2), ("demo", ">=2.0"), ("demo", "2.0 --other"),
         ):
-            with self.subTest(pkg=pkg, version=version), self.assertRaises(ValueError):
+            with self.subTest(pkg=pkg, version=version), self.assertRaises((ValueError, TypeError)):
                 self.require(pkg, version)
         self.metadata.assert_not_called()
         self.network.assert_not_called()
@@ -192,7 +190,7 @@ class RequireTests(unittest.TestCase):
 
     def test_invalid_channel_and_conda_extras_fail_before_side_effects(self):
         for channel, pkg in (("apt", "demo"), (None, "demo"), ("conda", "demo[extra]")):
-            with self.subTest(channel=channel, pkg=pkg), self.assertRaises(ValueError):
+            with self.subTest(channel=channel, pkg=pkg), self.assertRaises((ValueError, TypeError)):
                 self.require(pkg, channel=channel)
         self.metadata.assert_not_called()
         self.network.assert_not_called()
@@ -206,7 +204,7 @@ class RequireTests(unittest.TestCase):
         )
         self.conda_list.assert_called_with(
             ["/mock/conda", "list", "--prefix", sys.prefix, "--json", "--no-pip"],
-            capture_output=True, text=True, check=True,
+            capture_output=True, check=True,
         )
         self.assertEqual(self.conda_list.call_count, 2)
         self.metadata.assert_not_called()
@@ -312,7 +310,7 @@ class RequireTests(unittest.TestCase):
         self.assertTrue(self.require("demo", confirm=False, quiet=True))
         self.conda_list.assert_called_once_with(
             [sys.executable, "-m", "pip", "install", "--upgrade", "demo"],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
         self.assertEqual(self.output.getvalue(), "")
         self.pip.assert_not_called()
@@ -355,7 +353,7 @@ class RequireTests(unittest.TestCase):
         )
         self.assertEqual(
             self.conda_list.call_args_list[1].kwargs,
-            {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "text": True},
+            {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT},
         )
         self.assertEqual(self.output.getvalue(), "")
         self.pip.assert_not_called()
@@ -381,6 +379,14 @@ class RequireTests(unittest.TestCase):
         self.metadata.side_effect = [md.PackageNotFoundError(), md.PackageNotFoundError()]
         self.assertFalse(self.require("demo", confirm=False, quiet=True))
         self.assertIn("still not installed", self.output.getvalue())
+
+
+class InstallerTests(unittest.TestCase):
+    def test_uv_is_used_only_if_this_python_has_no_pip(self):
+        with patch("importlib.util.find_spec", return_value=None), patch.object(ez.shell, "which", return_value="/x/uv"):
+            self.assertEqual(ez.shell._pip(), ["/x/uv", "pip", "install", "--python", sys.executable, "--upgrade"])
+        with patch("importlib.util.find_spec", return_value=Mock()):
+            self.assertEqual(ez.shell._pip()[:3], [sys.executable, "-m", "pip"])
 
 
 if __name__ == "__main__":

@@ -26,15 +26,22 @@ class CiPythonsTests(unittest.TestCase):
         self.assertEqual({job["python"] for job in CI["jobs"]("3.15", "3.15")}, {"3.15"})
         self.assertEqual({job["python"] for job in CI["jobs"]("3.10", "3.9")}, {"3.10"})
 
-    def test_latest_ignores_previews_and_other_implementations(self):
+    def test_release_candidate_is_optional_too(self):
+        jobs = CI["jobs"]("3.15", "3.15", "3.16.0rc1")
+        self.assertEqual({(job["python"], job["optional"]) for job in jobs}, {("3.15", False), ("3.16.0rc1", True)})
+
+    def test_newest_versions(self):
         listing = [
             {"implementation": name, "version": version, "version_parts": {"major": 3, "minor": minor}}
             for name, version, minor in (("cpython", "3.16.0a2", 16), ("pypy", "3.17.1", 17),
-                                         ("cpython", "3.9.20", 9), ("cpython", "3.15.3", 15))
+                                         ("cpython", "3.9.20", 9), ("cpython", "3.15.3", 15), ("cpython", "3.15.0rc2", 15))
         ]
         with patch.object(subprocess, "run") as run:
             run.return_value.stdout = json.dumps(listing)
-            self.assertEqual(CI["latest_version"](), "3.15")
+            self.assertEqual(CI["newest_versions"](), ("3.15", None))  # an alpha is not a candidate
+            listing[0]["version"] = "3.16.0rc1"
+            run.return_value.stdout = json.dumps(listing)
+            self.assertEqual(CI["newest_versions"](), ("3.15", "3.16.0rc1"))
 
 
 if __name__ == "__main__":

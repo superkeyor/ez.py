@@ -1,3 +1,5 @@
+"""ez/cli.py: the Terminal commands, mostly through pdfann2md."""
+
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import os
@@ -8,14 +10,11 @@ from unittest.mock import Mock, patch
 
 import pymupdf
 
-from test_pptx2md import load_cli
+from support import MARKITDOWN, ez
+from ez import cli, markdown
 
 
 class CliTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.namespace = load_cli()
-
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="ez-cli-tests-")
         self.addCleanup(temporary.cleanup)
@@ -34,10 +33,10 @@ class CliTests(unittest.TestCase):
             doc.save(path)
         return path
 
-    def run_cli(self, *arguments, command="pdfannot"):
+    def run_cli(self, *arguments, command="pdfann2md"):
         with redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr:
             try:
-                status = self.namespace["_cli"]([str(arg) for arg in arguments], command=command)
+                status = cli.main([str(arg) for arg in arguments], command=command)
             except SystemExit as exc:
                 status = exc.code
         return status, stdout.getvalue(), stderr.getvalue()
@@ -63,7 +62,7 @@ class CliTests(unittest.TestCase):
         self.assertIn("Highlighted words", output)
         self.assertEqual(source.read_bytes(), before)
         with redirect_stdout(io.StringIO()) as output:
-            result = self.namespace["pdfannot"](source, update_metadata=False)
+            result = ez.pdfann2md(source, update_metadata=False)
         self.assertIsNone(result)
         self.assertIn("Highlighted words", output.getvalue())
         self.assertEqual(source.read_bytes(), before)
@@ -101,28 +100,28 @@ class CliTests(unittest.TestCase):
         destination = self.root / "notes.md"
         destination.write_text("Existing notes", encoding="utf-8")
         with redirect_stdout(io.StringIO()) as output:
-            result = self.namespace["pdfannot"](source, destination)
+            result = ez.pdfann2md(source, destination)
         self.assertIsNone(result)
         self.assertIn("Highlighted words", output.getvalue())
         self.assertTrue(destination.read_text().endswith("\nExisting notes"))
         self.assertTrue(self.marked(source))
         with redirect_stdout(io.StringIO()) as output:
-            self.namespace["pdfannot"](source, None, 2, False)
+            ez.pdfann2md(source, None, 2, False)
         self.assertIn("Highlighted words", output.getvalue())
         with self.assertRaises(TypeError):
-            self.namespace["pdfannot"](source, force=2)
+            ez.pdfann2md(source, force=2)
 
     def test_invalid_modes_are_explicit_errors(self):
         source = self.pdf()
         self.assertEqual(self.run_cli(source, "--mode", 3)[0], 2)
-        for mode in (-1, 3, True, "2"):
-            with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, "mode"):
-                self.namespace["pdfannot"](source, mode=mode)
+        for mode, error in ((-1, ValueError), (3, ValueError), ("2", TypeError)):
+            with self.subTest(mode=mode), self.assertRaisesRegex(error, "mode"):
+                ez.pdfann2md(source, mode=mode)
         self.assertFalse(self.marked(source))
 
     def test_metadata_updated_before_failed_output_write(self):
         source = self.pdf()
-        with patch.dict(self.namespace, {"_output_write": Mock(
+        with patch.dict(vars(markdown), {"_output_write": Mock(
                 side_effect=OSError("Output write failed"))}):
             status, output, errors = self.run_cli(source, "-o", self.root / "notes.md")
         self.assertEqual((status, output), (1, ""))
@@ -133,7 +132,7 @@ class CliTests(unittest.TestCase):
         first = self.pdf("a.pdf")
         second = self.pdf("b.pdf")
         destination = self.root / "notes.md"
-        write = self.namespace["_output_write"]
+        write = markdown._output_write
 
         def fail_final_write(content, output, overwrite):
             if Path(output) == destination:
@@ -142,7 +141,7 @@ class CliTests(unittest.TestCase):
                 raise OSError("Final output write failed")
             return write(content, output, overwrite)
 
-        with patch.dict(self.namespace, {"_output_write": fail_final_write}):
+        with patch.dict(vars(markdown), {"_output_write": fail_final_write}):
             status, output, errors = self.run_cli(first, second, "-o", destination)
         self.assertEqual((status, output), (1, ""))
         self.assertIn("Final output write failed", errors)
@@ -159,9 +158,9 @@ class CliTests(unittest.TestCase):
         os.utime(second, (timestamp - 60, timestamp - 60))
         destination = self.root / "notes.md"
         destination.write_text("Old notes", encoding="utf-8")
-        with patch.dict(self.namespace, {"fls": lambda path, regex: [second, bad, first]}):
+        with patch.dict(vars(markdown), {"fls": lambda folder, regex: [second, bad, first]}):
             with redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr:
-                self.namespace["pdfannot"](self.root, destination, update_metadata=False)
+                ez.pdfann2md(self.root, destination, update_metadata=False)
         content = destination.read_text()
         self.assertLess(content.index("Second annotation"), content.index("First annotation"))
         self.assertTrue(content.endswith("Old notes"))
@@ -336,7 +335,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(list(outside.iterdir()), [])
 
     def test_old_options_are_rejected_for_every_command(self):
-        for command in self.namespace["_CLI_COMMANDS"]:
+        for command in cli._COMMANDS:
             for option in ("--output", "--force", "-f"):
                 with self.subTest(command=command, option=option):
                     status, _, errors = self.run_cli("input.pdf", option, command=command)
@@ -344,7 +343,7 @@ class CliTests(unittest.TestCase):
                     self.assertIn("unrecognized arguments", errors)
 
     def make_document(self, command, name, text):
-        if command in ("pdfannot", "pdf2md"):
+        if command in ("pdfann2md", "pdf2md"):
             return self.pdf(name + ".pdf", text)
         if command == "pptx2md":
             from pptx import Presentation
@@ -366,7 +365,9 @@ class CliTests(unittest.TestCase):
         return path
 
     def test_all_five_commands_share_combined_and_directory_output(self):
-        for command in self.namespace["_CLI_COMMANDS"]:
+        for command in cli._COMMANDS:
+            if command in ("docx2md", "pptx2md") and not MARKITDOWN:
+                continue
             with self.subTest(command=command):
                 first = self.make_document(command, command + "-first", "First document")
                 second = self.make_document(command, command + "-second", "Second document")
@@ -392,8 +393,8 @@ class CliTests(unittest.TestCase):
         first.write_text("First text", encoding="utf-8")
         second.write_text("Second text", encoding="utf-8")
 
-        def copy_text(source, output=None, overwrite=False):
-            return self.namespace["_output_write"](Path(source).read_text(), output, overwrite)
+        def copy_text(source, out=None, overwrite=False):
+            return markdown._output_write(Path(source).read_text(), out, overwrite)
 
         spec = {
             "function": "copy_text", "output_format": "text",
@@ -403,11 +404,11 @@ class CliTests(unittest.TestCase):
             "batch": {"input": "source", "extension": ".txt"},
             "notes": [], "examples": ["copy-text input.txt"],
         }
-        with patch.dict(self.namespace, {"copy_text": copy_text,
+        with patch.dict(vars(markdown), {"copy_text": copy_text,
                                         "combine_text": lambda results, root:
                                         "\n".join(content.rstrip("\n") for _, content in results)}):
-            with patch.dict(self.namespace["_CLI_COMMANDS"], {"copy-text": spec}):
-                with patch.dict(self.namespace["_CLI_OUTPUT_FORMATS"], {
+            with patch.dict(cli._COMMANDS, {"copy-text": spec}):
+                with patch.dict(cli._OUTPUT_FORMATS, {
                         "text": {"extension": ".txt", "combine": "combine_text"}}):
                     destination = self.root / "combined.txt"
                     status, _, errors = self.run_cli(first, second, "-o", destination,

@@ -52,13 +52,22 @@ def bump_component(version):
     return "major" if minor == "9" else "minor"
 
 
-def release():
-    """Validate credentials, prepare metadata, bump with uv, and publish only fresh artifacts."""
+def check_newer(version, current):
+    """Refuse a chosen version that breaks the numbering or is not newer than the current one."""
+    if not re.fullmatch(r"\d+\.\d\.\d", version):
+        raise ValueError("Give a version such as 13.0.0, with a single-digit minor and patch.")
+    if tuple(map(int, version.split("."))) <= tuple(map(int, current.split("."))):
+        raise ValueError(f"{version} is not newer than {current}.")
+    return version
+
+
+def release(version=None):
+    """Validate credentials, prepare metadata, set the version with uv, and publish only fresh artifacts."""
     token = publish_token()
-    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    component = bump_component(project["project"]["version"])
-    subprocess.run([sys.executable, str(ROOT / "ez/prepublish.py")], cwd=ROOT, check=True)
-    subprocess.run(["uv", "version", "--bump", component, "--frozen"], cwd=ROOT, check=True)
+    current = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    change = ["--bump", bump_component(current)] if version is None else [check_newer(version, current)]
+    subprocess.run([sys.executable, str(ROOT / "scripts/prepublish.py")], cwd=ROOT, check=True)
+    subprocess.run(["uv", "version", *change, "--frozen"], cwd=ROOT, check=True)
     version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
     with tempfile.TemporaryDirectory(prefix="ez-release-") as directory:
         subprocess.run(["uv", "build", "--out-dir", directory], cwd=ROOT, check=True)
@@ -99,9 +108,10 @@ def main(argv=None):
         description="Prepare and upload ez with uv; use publish.sh for the complete release.",
         epilog="Credentials: UV_PUBLISH_TOKEN, otherwise ~/.pypirc [pypi]. Never pass secrets as arguments.",
     )
-    parser.parse_args(argv)
+    parser.add_argument("version", nargs="?", help="the new version, such as 13.0.0; by default the next one")
+    args = parser.parse_args(argv)
     try:
-        release()
+        release(args.version)
     except subprocess.CalledProcessError as exc:
         print(
             f"Release command failed (exit {exc.returncode}). "

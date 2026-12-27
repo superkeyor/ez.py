@@ -2,7 +2,8 @@
 #
 # Python versions come from scripts/ci_pythons.py:
 #     default: what ez_install_uv would install today. It must pass.
-#     newer: the latest stable Python, if it is newer. A failure shows on its job but does not fail the run.
+#     newer: the latest stable Python and, from August to October, the release candidate of the next one.
+#         A failure shows on its job but does not fail the run.
 # To stay on one default, set the repository variable EZ_PYTHON_DEFAULT (for example 3.14).
 name: tests
 
@@ -51,7 +52,7 @@ jobs:
           uv pip install -r pyproject.toml
           uv pip list
       - name: Run tests
-        run: uv run --no-project python -W ignore -m unittest discover -s tests
+        run: uv run --no-project python scripts/test.py
 
   # GitHub pauses schedules in public repositories after 60 days without activity.
   # Enabling the workflow again each month is meant to restart that count.

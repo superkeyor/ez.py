@@ -5,11 +5,12 @@ usage() {
 Prepare, build, and publish ez to PyPI using uv.
 
 Usage:
-    bash publish.sh
+    bash publish.sh [VERSION]
+    VERSION       The new version, such as 13.0.0. Default: the next one.
     -h, --help    Show this help and exit.
 
 Notes:
-    1. Updates catalogs/CLI metadata, bumps the version with legacy rollover, and
+    1. Updates catalogs/CLI metadata, sets VERSION or the next version (12.1.9 -> 12.2.0), and
        publishes a fresh sdist and universal wheel.
     2. Uses UV_PUBLISH_TOKEN, otherwise ~/.pypirc [pypi] token credentials.
     3. After upload, stages all changes, commits with the version as message, pushes
@@ -18,9 +19,10 @@ Notes:
 
 Example:
     bash /path/to/ez/publish.sh
+    bash /path/to/ez/publish.sh 13.0.0
 
 See also:
-    python ez/prepublish.py --help
+    python scripts/prepublish.py --help
 HELP
 }
 
@@ -29,14 +31,14 @@ case "${1:-}" in
         usage
         exit 0
         ;;
-    "")
+    ""|[0-9]*)
         ;;
     *)
         usage >&2
         exit 2
         ;;
 esac
-if (( $# > 0 )); then
+if (( $# > 1 )); then
     usage >&2
     exit 2
 fi
@@ -69,7 +71,7 @@ for required in uv git ezupdate; do
 done
 
 stage="preparing, building, or uploading the release"
-uv run --no-project --python '>=3.11' "$csd/scripts/publish.py"
+uv run --no-project --python '>=3.14' "$csd/scripts/publish.py" "$@"
 
 stage="reading the released version (PyPI upload already completed)"
 ver="$(uv version --short)"

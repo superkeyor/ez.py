@@ -7,7 +7,7 @@ name = "ez"
 version = "12.1.5"
 description = "easy stuff"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.14"
 license = "AGPL-3.0-or-later"
 authors = [{name = "Keyor"}]
 keywords = ["shell", "cross-platform", "easy", "wrapper"]
@@ -16,90 +16,52 @@ classifiers = [
     "Intended Audience :: Developers",
     "Topic :: Software Development :: Build Tools",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.14",
 ]
 dependencies = [
-    # dep of dep
-    "aiohttp",
-    "pydantic",
+    # Data
+    "numpy",
+    "pandas",
+    "pyarrow",                # Parquet
 
-    # Dates and time zones
-    "pytz",
-    "tzlocal",
-    
-    # Files and system
-    "Send2Trash",
-    "Duplicate-Finder",
-    'psutil; sys_platform != "linux"',
-
-    # Desktop, clipboard and credentials
-    "pyperclip",
-    "keyring",
-    "mss",
-    'pynput; sys_platform != "linux"',
-    'imessage_reader; sys_platform == "darwin"',
-
-    # Office documents and Markdown conversion
-    "markitdown[pdf,docx,pptx]",
-    'pyobjc-framework-Vision>=10; sys_platform == "darwin"',
-    "openpyxl",
-    "xlsxwriter",
-    "xlwt",
-    "xlrd",
+    # Office files
     "python-docx",
     "python-pptx",
-    'docx2pdf; sys_platform != "linux"',
+    "openpyxl",               # xlsx
+    "lxml",                   # docx/pptx XML; BeautifulSoup parser
+    "markitdown[docx,pptx]",  # docx2md, pptx2md
 
-    # PDF processing
-    "PyMuPDF",
-    "pdfCropMargins",
-    "pdfannots",
-
-    # Images
+    # PDF and pictures
+    "PyMuPDF",                # brings pymupdf4llm (pdf2md), onnxruntime (layout analysis)
     "Pillow",
+    'pyobjc-framework-Vision; sys_platform == "darwin"',  # OCR; only Vision, not all pyobjc frameworks
 
-    # Data analysis and storage
-    "pandas",
-    "numpy",
-    "pyarrow",  # for ticker.parquet
-    # "plotnine",  # python's ggplot2 (not use, use R)
-
-    # HTTP and web
+    # Web
     "requests",
-    "webdavclient3",
-    "fake_useragent",
-    "tldextract",
-    "tenacity",
-
-    # Website
-    "Flask",
-    "flask-cors",
-    "flask-ipban",
-    "cachelib",
-    "gunicorn",
-
-    # Text encoding, HTML/XML and eBooks
-    "chardet",
     "beautifulsoup4",
-    "lxml",
-    "ebooklib",
 
-    # YAML for config (already required by flask-ipban)
-    "PyYAML",
-
-    # Cloud storage, spreadsheets and calendars
+    # Cloud
     "dropbox",
     "google-api-python-client",
-    "google-auth",
-    "google-auth-httplib2",
-    "google-auth-oauthlib",
-    "gspread",
-    "gcsa",
+    "google-auth-oauthlib",   # browser sign-in
 
-    # Email and Microsoft 365
-    "yagmail",
-    "imap-tools",
-    "O365",
+    # Files, keys and system
+    "charset-normalizer",     # text encoding
+    "Send2Trash",
+    'pynput; sys_platform != "linux"',  # keys, mouse; Linux: needs compiler and desktop
+    "keyring",
+    "pydantic",               # argument checks
+
+    # Not used by ez: for Docker apps and other scripts
+    "Flask",
+    "flask-cors",             # JavaScript on other domains may use the app
+    "gunicorn",
+    "cachelib",               # login that expires after 5 minutes (values kept in memory)
+    "aiohttp",                # async web requests
+    "tldextract",             # main domain of a URL: bbc.co.uk
+    "webdavclient3",
+    "ebooklib",
+    "PyYAML",
 ]
 
 [project.urls]
@@ -107,15 +69,15 @@ Homepage = "https://github.com/superkeyor/ez.py"
 
 # BEGIN GENERATED CLI SCRIPTS
 [project.scripts]
-pptx2md = "ez.ez:_cli"
-docx2md = "ez.ez:_cli"
-xlsx2md = "ez.ez:_cli"
-pdf2md = "ez.ez:_cli"
-pdfannot = "ez.ez:_cli"
+pptx2md = "ez.cli:main"
+docx2md = "ez.cli:main"
+xlsx2md = "ez.cli:main"
+pdf2md = "ez.cli:main"
+pdfann2md = "ez.cli:main"
 # END GENERATED CLI SCRIPTS
 
 [tool.uv.build-backend]
 module-root = ""
 module-name = "ez"
-source-include = ["tests/**", "scripts/publish.py", "publish.sh", "Publish.app/Contents/Resources/script"]
-source-exclude = [".DS_Store", "gdrive_secrets.json", "gdrive_token.json", "gcal_secrets.json", "gcal_token.pickle"]
+source-include = ["tests/**", "scripts/*.py", "publish.sh", "Publish.app/Contents/Resources/script"]
+source-exclude = [".DS_Store", "*.json", "*.pickle"]  # exclude tokens etc in case

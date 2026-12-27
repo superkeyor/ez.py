@@ -1,0 +1,200 @@
+abspath = os.path.abspath
+applescript(script: str | Template, *, debug: Flag=False) -> str
+applescript_finder_alias(theFrom: PathArg, theTo: PathArg) -> None
+applescript_preview_moveactive(theFolder: PathArg, quitpreview: bool | int=0) -> None
+basename = os.path.basename
+beep() -> None
+cd(path: PathArg | None=None) -> None
+cf() -> None
+cleanpath(path: PathArg, allow_unicode: Flag=False) -> str
+click(x: Real | None=None, y: Real | None=None, button: str='left', times: Whole=1) -> None
+clorox(path: PathArg='~/Dropbox', delete: Flag=False) -> list
+clx = clorox
+compare(items1: Any, items2: Any, value: Flag=False) -> None
+cp(src: Paths, dest: Paths, ignores: list | tuple | None=None, debug: Flag=False) -> None
+csd() -> str
+csf() -> str
+cwd = os.getcwd
+class DBox
+    __init__(self)
+    ls(self, folder: str='/', recursive: bool=False) -> list
+    lsd(self, folder: str='/', recursive: bool=False) -> list
+    upload(self, file: str, cloudfile: str | None=None) -> None
+    download(self, cloudfile: str, file: str | None=None) -> str
+    delete(self, path: str) -> None
+    space(self) -> list
+debug(on: Flag=True) -> None
+dirname = os.path.dirname
+docx2md(path: PathArg, images: Flag=False, out: PathArg | None=None, overwrite: Flag=False, ocr: Flag=False, ocr_mode: str='accurate', ocr_language: str='english', ocr_failed_dir: PathArg | None=None) -> str
+duplicated(items: Items | PathArg) -> list
+encoding_convert(path: PathArg, source_encoding: str | None=None, backup: Flag=False) -> None
+encoding_detect(path: PathArg | None=None, n_lines: Whole=20, *, text: str | bytes | None=None) -> str | None
+ep(name: str | None=None, file: str='ez') -> Any
+error(msg: str) -> None
+exists(path: PathArg) -> bool
+expanduser = os.path.expanduser
+extpath(path: PathArg | list | tuple, newext: str | list | tuple) -> str | list
+fls(pattern: PathArg='*', folder: PathArg='.', *, regex: str | None=None, hidden: Flag=False, sort: Flag=True, case: Flag=True) -> list
+flsd(pattern: PathArg='*', folder: PathArg='.', *, regex: str | None=None, hidden: Flag=False, sort: Flag=True, case: Flag=True) -> list
+fp = fullpath
+fullpath(path: PathArg, alwayslist: Flag=False) -> str | list
+gapfile(pattern: str, source: PathArg | list | tuple='.') -> None
+class GCal
+    __init__(self, calendar: str='primary')
+    add(self, summary: str, start: datetime.date, end: datetime.date | None=None, *, timezone: str | None=None, description: str | None=None, location: str | None=None, recurrence: str | list | None=None, attendees: str | list | None=None, minutes_before_popup_reminder: int | None=None, minutes_before_email_reminder: int | None=None, color_id: str | None=None, **more) -> str
+class GDrive
+    __init__(self)
+    ls(self, folder_id: str | None=None) -> list
+    id(self, name: str, folder_id: str | None=None) -> str
+    download(self, file_id: str, path: str | None=None) -> str
+    upload(self, path: str, folder_id: str | None=None) -> tuple
+    copy(self, file_id: str, name: str, folder_id: str | None=None) -> str
+    move(self, file_id: str, folder_id: str) -> None
+    delete(self, file_id: str | None=None, name: str | None=None, folder_id: str | None=None, permanent: bool=False) -> None
+getclip() -> str
+getkmvar(var: str) -> str | None
+getos() -> str
+getpassword(account: str) -> str | None
+gmail(to: str | list | tuple, subject: str | None=None, body: str | None=None, text: str | None=None, attachments: PathArg | list | tuple | None=None, bcc: str | list | tuple | None=None, cc: str | list | tuple | None=None, email: str | None=None, password: str | None=None) -> None
+gmailget(email: str | None=None, password: str | None=None, unread: Flag=True, attachments: Flag=True, days: Whole | None=None, sender: str | None=None, subject: str | None=None, folder: str='INBOX', mark_seen: Flag=True) -> list
+class GSheet
+    __init__(self, url: str, sheet: str | int | None=None)
+    sheet(self, sheet: str | int) -> GSheet
+    sheets (property)
+    url (property)
+    max_row (property)
+    max_col (property)
+    nrow (property)
+    ncol (property)
+    columns (property)
+    values (property)
+    records (property)
+    df(self, range: str | None=None, header: bool=True) -> Any
+    get(self, range: str, raw: bool=False, formulas: bool=False) -> list
+    row(self, n: int, raw: bool=False, formulas: bool=False) -> list
+    col(self, n: int, raw: bool=False, formulas: bool=False) -> list
+    cell(self, r: int, c: int, raw: bool=False, formulas: bool=False) -> Any
+    update(self, range: str, values: Any, raw: bool=False, header: bool=True) -> None
+    append(self, values: Any, raw: bool=False) -> None
+    insert(self, values: Any, row: int=1, raw: bool=False) -> None
+    clear(self, range: str | None=None) -> None
+    export(self, path: str) -> None
+guide(topic: str='') -> None
+hanzifreq(filename: PathArg, size: Whole | None=10, outfile: PathArg | None=None, encoding: str='utf8') -> list
+hashes(path: PathArg | None=None, reference: str | None=None, *, text: str | None=None) -> str | bool | None
+ifelse = iff
+iff(expression: Any, result1: Any, result2: Any) -> Any
+img2gif(images: list | tuple, out: PathArg='animation.gif', crop: list | tuple | None=None, duration: Real | list | tuple=300, loop: Whole=0) -> None
+intersect(items1: Any, items2: Any) -> list
+isdir = os.path.isdir
+isempty(s: Any) -> bool
+isfile = os.path.isfile
+class JDict
+    update(self, theDict=(), **more)
+    sort(self, reverse=False)
+    dict(self)
+joinpath(*parts: PathArg | list | tuple) -> str | list
+jp = joinpath
+keygen(length: Whole=8, complexity: Whole | str | list | tuple=3) -> str
+lns(src: Paths, dest: PathArg) -> None
+logoff() -> None
+logon(path: PathArg='log.txt', mode: str='a', timestamp: Flag=True) -> None
+ls(pattern: PathArg='*', folder: PathArg='.', *, regex: str | None=None, full: Flag=True, hidden: Flag=False, sort: Flag=True, case: Flag=True) -> list
+lsd(pattern: PathArg='*', folder: PathArg='.', *, regex: str | None=None, full: Flag=False, hidden: Flag=False, sort: Flag=True, case: Flag=True) -> list
+class Mail
+    __init__(self, email: str, password: str, smtp: str | None=None, imap: str | None=None)
+    send(self, to: Any, subject: str | None=None, body: str | None=None, text: str | None=None, attachments: Any=None, bcc: Any=None, cc: Any=None) -> None
+    get(self, unread: Flag=True, attachments: Flag=True, days: Whole | None=None, sender: str | None=None, subject: str | None=None, folder: str='INBOX', mark_seen: Flag=True) -> list
+menubar(msg: Any) -> None
+mergep(folder: PathArg, pattern: str, filename: str, infer_date_from_filename: Flag=False, ignore_index: Flag=False) -> list
+mkdir(path: Paths) -> None
+class Moment
+    __init__(self, timezone: str | None=None, moment: _datetime.datetime | None=None)
+    ms (property)
+    ts (property)
+    daylight (property)
+    shift(self, days: Real=0, seconds: Real=0, microseconds: Real=0, milliseconds: Real=0, minutes: Real=0, hours: Real=0, weeks: Real=0) -> Moment
+    format(self, format: str) -> str
+    convert(self, timezone: str | None=None) -> Moment
+    parse(cls, value, format: str | None=None, tz: str | None=None, unit: str='s') -> Moment
+msgbox(msg: Any) -> None
+mv(src: Paths, dest: Paths, debug: Flag=False) -> None
+num(s: Any, force: Flag=True) -> Any
+office_pdf_autoname(path: Paths) -> None
+office_pdf_bookmarkrm(path: Paths) -> None
+office_pdf_compress(path: Paths) -> None
+office_pdf_crop(path: Paths, options: str='') -> None
+office_pdf_from(path: Paths, out: PathArg | None=None) -> None
+office_pdf_merge(path: Paths, order: str | list | tuple | None=None, out: PathArg | None=None, compress: Flag=True) -> None
+office_pdf_unlock(path: Paths) -> None
+office_replace(path: PathArg, changes: dict, out: PathArg | None=None) -> None
+office_replace_font(path: PathArg, changes: dict, out: PathArg | None=None) -> None
+opens(path: Paths) -> None
+parentdir(path: PathArg) -> str
+pause() -> bool
+pdf2gif(path: PathArg, out: PathArg='animation.gif', dpi: Whole=300, crop: list | tuple | None=None, duration: Real | list | tuple=300, loop: Whole=0) -> None
+pdf2md(path: PathArg, pages: str | None=None, markers: Flag=True, out: PathArg | None=None, overwrite: Flag=False) -> str
+pdfann2md(path: PathArg, out: PathArg | None=None, mode: Whole=2, update_metadata: Flag=True) -> None
+pinyinauthor(names: str) -> str
+position() -> tuple
+pprint(text: Any, color: str='green') -> None
+pptx2md(path: PathArg, note: Flag=False, slides: str | None=None, markers: Flag=True, images: Flag=False, out: PathArg | None=None, overwrite: Flag=False, skip_hidden: Flag=True, ocr: Flag=False, ocr_mode: str='accurate', ocr_language: str='english', ocr_failed_dir: PathArg | None=None) -> str
+pr = parentdir
+pwd = os.getcwd
+readj(path: PathArg='data.json', **options) -> Any
+readk(path: PathArg='data.pickle') -> Any
+readp(path: PathArg, **options) -> Any
+readplist(plist: list | tuple, ignore_index: Flag=False, **options) -> Any
+readt(path: PathArg) -> list
+readx(path: PathArg, sheet: Whole | str=0, r: Whole | list | tuple | None=_From([1]), c: Whole | list | tuple | None=None) -> Any
+realpath = os.path.realpath
+require(package: str, version: str | None='latest', confirm: Flag=True, channel: str='pip', quiet: Flag=True) -> bool
+retry(function: Any=None, *, timeout: Real=20, times: Whole | None=None, min: Real=4 / 60, max: Real=10) -> Any
+rget(url: str, out: PathArg | None=None, *, raw: Flag=False, headers: dict | None=None, timeout: Real=20, times: Whole | None=None, wait: Real | tuple=(10, 60), **options) -> Any
+rm(path: Paths) -> None
+rn(src: Paths, dest: Paths) -> None
+round2(x: Real, y: Whole | None=None) -> Real
+rscript(code: str | Template, capture: Flag=False, *, redirect: PathArg | None=None, debug: Flag=False) -> int | str
+run(cmd: str | Template | list | tuple, capture: Flag=False, *, redirect: PathArg | None=None, show: Flag=False, shell: str='bash', debug: Flag=False) -> int | str
+runkm(uuid: str, timeout: Whole=3600) -> None
+savej(data: Any, path: PathArg='data.json', indent: Whole | None=4, **options) -> None
+savek(obj: Any, path: PathArg='data.pickle') -> None
+savep(df: Any, path: PathArg, **options) -> None
+savet(lines: Items, path: PathArg='data.txt') -> None
+savew(lines: Items | str, path: PathArg='data.docx', heading: str | None=None, heading_level: Whole=1) -> None
+savex(data: Any, path: PathArg, header: list | tuple | None=None, delimiter: str=',', sheet: str='Sheet1') -> None
+savexlist(xlist: list | tuple, path: PathArg='Data.xlsx', date_format: str | None=None, datetime_format: str | None=None, mode: str='w', **options) -> None
+scroll(dx: Real, dy: Real) -> None
+send(*keys: str, text: str | None=None, delay: Real | list | tuple=(0.025, 0.25), times: Whole=1) -> None
+setclip(content: Any) -> None
+setdiff(items1: Any, items2: Any) -> list
+setdiff2(items1: Any, items2: Any) -> list
+setkmvar(var: str, value: Any) -> None
+setpassword(account: str, password: str) -> None
+sleep = time.sleep
+sp = splitpath
+splitext = os.path.splitext
+splitpath(path: PathArg | list | tuple) -> list
+trash(path: Paths) -> None
+tree(path: PathArg='.', sum: Flag=True, save: PathArg | None=None, sort: Flag=True, case: Flag=True) -> None
+trim(s: str, how: Whole=4, chars: str | None=None) -> str
+union(items1: Any, items2: Any) -> list
+unique(items: Any) -> list
+ver(package: str='python') -> None
+version = ver
+vx(df: Any) -> None
+wait = sleep
+where(name: str) -> None
+which = shutil.which
+writej = savej
+writek = savek
+writep = savep
+writet = savet
+writew = savew
+writex = savex
+writexlist = savexlist
+xlcolconv(col: Whole | str) -> str | int
+xlsx2md(path: PathArg, sheets: list | tuple | None=None, formulas: Flag=False, headers: Flag=True, out: PathArg | None=None, overwrite: Flag=False, ocr: Flag=False, ocr_mode: str='accurate', ocr_language: str='english', ocr_failed_dir: PathArg | None=None) -> str
+xp = cleanpath
+ymail(to: str | list | tuple, subject: str | None=None, body: str | None=None, text: str | None=None, attachments: PathArg | list | tuple | None=None, bcc: str | list | tuple | None=None, cc: str | list | tuple | None=None, email: str | None=None, password: str | None=None) -> None
+ymailget(email: str | None=None, password: str | None=None, unread: Flag=True, attachments: Flag=True, days: Whole | None=None, sender: str | None=None, subject: str | None=None, folder: str='INBOX', mark_seen: Flag=True) -> list

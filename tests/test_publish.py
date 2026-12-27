@@ -1,3 +1,5 @@
+"""scripts/publish.py and publish.sh, with fake uv, git and ezupdate, so nothing is uploaded or committed."""
+
 import importlib.util
 import json
 import os
@@ -64,6 +66,12 @@ class VersionTests(unittest.TestCase):
             with self.subTest(version=version):
                 self.assertEqual(publisher.bump_component(version), component)
 
+    def test_a_chosen_version_must_be_newer(self):
+        self.assertEqual(publisher.check_newer("13.0.0", "12.1.5"), "13.0.0")
+        for version, message in (("12.1.5", "not newer"), ("12.0.9", "not newer"), ("13", "such as 13.0.0"), ("13.0.10", "single-digit")):
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, message):
+                publisher.check_newer(version, "12.1.5")
+
     def test_invalid_versions_fail_explicitly(self):
         for version in ("broken", "11.8.10", "11.10.0", "11.8.2.dev1", None):
             with self.subTest(version=version), self.assertRaises(ValueError):
@@ -97,18 +105,21 @@ if stage == "version-report":
 if stage == "pip-show":
     print("Name: ez\\nVersion: 0.0.7\\nLocation: /test/local/site-packages")
 if stage == "run":
-    sys.exit(subprocess.call([sys.executable, args[-1]]))
+    script = next(index for index, arg in enumerate(args) if arg.endswith("publish.py"))
+    sys.exit(subprocess.call([sys.executable, *args[script:]]))
 if stage == "version":
     path = Path("pyproject.toml")
     text = path.read_text()
     version = tomllib.loads(text)["project"]["version"]
-    parts = list(map(int, version.split(".")))
-    index = {{"major": 0, "minor": 1, "patch": 2}}[args[args.index("--bump") + 1]]
-    parts[index] += 1
-    for position in range(index + 1, 3):
-        parts[position] = 0
-    text = text.replace('version = "' + version + '"',
-                        'version = "' + ".".join(map(str, parts)) + '"')
+    new = args[1]
+    if new == "--bump":
+        parts = list(map(int, version.split(".")))
+        index = {{"major": 0, "minor": 1, "patch": 2}}[args[2]]
+        parts[index] += 1
+        for position in range(index + 1, 3):
+            parts[position] = 0
+        new = ".".join(map(str, parts))
+    text = text.replace('version = "' + version + '"', 'version = "' + new + '"')
     path.write_text(text)
 if stage == "build":
     version = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
@@ -126,8 +137,8 @@ class PublisherTests(unittest.TestCase):
         self.root = Path(self.directory.name).resolve() / "renamed checkout"
         self.root.mkdir()
         for relative in (
-            "publish.sh", "scripts/publish.py", "pyproject.toml", "README.md",
-            "ez/ez.py", "ez/prepublish.py", "Publish.app/Contents/Resources/script",
+            "publish.sh", "scripts/publish.py", "scripts/prepublish.py", "pyproject.toml", "README.md",
+            "Publish.app/Contents/Resources/script", *(path.relative_to(ROOT) for path in (ROOT / "ez").glob("*.*")),
         ):
             target = self.root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -210,6 +221,19 @@ class PublisherTests(unittest.TestCase):
         self.assertIn(f"ez-{self.project_version()}-py3-none-any.whl", result.stdout)
         self.assertIn("Local: ez 0.0.7 (/test/local/site-packages)", result.stdout)
 
+    def test_a_chosen_version(self):
+        result = self.invoke(args=["99.0.0"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.project_version(), "99.0.0")
+        self.assertEqual(next(item["args"] for item in self.commands() if item["stage"] == "git-commit"), ["commit", "-m", "99.0.0"])
+
+    def test_an_older_version_changes_nothing(self):
+        result = self.invoke(args=["1.0.0"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("1.0.0 is not newer than", result.stderr)
+        self.assertEqual([item["stage"] for item in self.commands()], ["run"])
+        self.assertEqual(self.project_version(), self.original_version)
+
     def test_app_runs_without_external_shell_script_from_an_unrelated_directory(self):
         (self.root / "publish.sh").unlink()
         result = self.invoke("Publish.app/Contents/Resources/script")
@@ -259,7 +283,8 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(self.project_version(), self.original_version)
 
     def test_unknown_arguments_fail_before_release(self):
-        self.assertEqual(self.invoke(args=["--oops"]).returncode, 2)
+        for arguments in (["--oops"], ["13.0.0", "14.0.0"]):
+            self.assertEqual(self.invoke(args=arguments).returncode, 2)
         self.assertEqual(self.commands(), [])
 
     def test_auth_failure_precedes_version_and_preparation(self):

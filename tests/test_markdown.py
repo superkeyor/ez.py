@@ -1,7 +1,7 @@
-import ast
+"""ez/markdown.py: Word, PowerPoint and Excel files and the text in their pictures, with real files and a faked Apple Vision."""
+
 from contextlib import redirect_stderr, redirect_stdout
 import io
-import os
 from pathlib import Path
 import re
 import sys
@@ -13,37 +13,14 @@ from unittest.mock import Mock, patch
 
 from pptx import Presentation
 from pptx.util import Inches
+import pymupdf
+
+from support import MARKITDOWN, PDF_LAYOUT, EzTestCase, ez
+from ez import cli, markdown
 
 
-ROOT = Path(__file__).resolve().parents[1]
-
-
-def load_cli():
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", SyntaxWarning)
-        tree = ast.parse((ROOT / "ez/ez.py").read_text(encoding="utf-8"))
-    nodes = [
-        node for node in tree.body
-        if (isinstance(node, ast.FunctionDef)
-            and (node.name.startswith(("_md_", "_output_", "_cli", "_pdfannot_"))
-                 or node.name in ("_parse_ranges", "pptx2md", "docx2md", "xlsx2md",
-                                  "pdf2md", "pdfannot")))
-        or (isinstance(node, ast.Assign)
-            and any(isinstance(target, ast.Name)
-                    and target.id in ("_CLI_COMMANDS", "_CLI_ARGUMENT_GROUPS", "_CLI_OUTPUT_FORMATS")
-                    for target in node.targets))
-    ]
-    import glob
-    namespace = {"os": os, "re": re, "sys": sys, "glob": glob}
-    exec(compile(ast.Module(body=nodes, type_ignores=[]), "ez/ez.py", "exec"), namespace)
-    return namespace
-
-
+@unittest.skipUnless(MARKITDOWN, "needs markitdown")
 class Pptx2mdTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.namespace = load_cli()
-
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -65,9 +42,9 @@ class Pptx2mdTests(unittest.TestCase):
 
     def convert(self, **kwargs):
         with redirect_stdout(io.StringIO()) as output:
-            markdown = self.namespace["pptx2md"](self.source, **kwargs)
-        self.assertEqual(output.getvalue(), markdown)
-        return markdown
+            text = markdown.pptx2md(self.source, **kwargs)
+        self.assertEqual(output.getvalue(), text)
+        return text
 
     def add_image_to_first_slide(self):
         from PIL import Image
@@ -80,28 +57,28 @@ class Pptx2mdTests(unittest.TestCase):
         self.presentation.save(self.source)
 
     def test_default_skips_hidden_and_preserves_original_numbers(self):
-        markdown = self.convert()
-        self.assertEqual(re.findall(r"Slide number: (\d+)", markdown), ["1", "4", "5"])
-        self.assertNotIn("Hidden", markdown)
-        self.assertNotIn("Speaker note", markdown)
-        self.assertIn("Visible first", markdown)
-        self.assertIn("Visible one", markdown)
-        self.assertIn("Visible true", markdown)
+        text = self.convert()
+        self.assertEqual(re.findall(r"Slide number: (\d+)", text), ["1", "4", "5"])
+        self.assertNotIn("Hidden", text)
+        self.assertNotIn("Speaker note", text)
+        self.assertIn("Visible first", text)
+        self.assertIn("Visible one", text)
+        self.assertIn("Visible true", text)
 
     def test_include_hidden_with_notes(self):
-        markdown = self.convert(skip_hidden=False, note=True)
-        self.assertEqual(re.findall(r"Slide number: (\d+)", markdown),
+        text = self.convert(skip_hidden=False, note=True)
+        self.assertEqual(re.findall(r"Slide number: (\d+)", text),
                          ["1", "2", "3", "4", "5"])
-        self.assertIn("Hidden zero", markdown)
-        self.assertIn("Hidden false", markdown)
-        self.assertIn("Speaker note Hidden zero", markdown)
+        self.assertIn("Hidden zero", text)
+        self.assertIn("Hidden false", text)
+        self.assertIn("Speaker note Hidden zero", text)
 
     def test_selection_uses_original_numbers_and_skips_hidden(self):
-        markdown = self.convert(slides="4,2,1,4")
-        self.assertEqual(re.findall(r"Slide number: (\d+)", markdown), ["1", "4"])
-        self.assertNotIn("Hidden", markdown)
-        markdown = self.convert(slides="2-3", skip_hidden=False)
-        self.assertEqual(re.findall(r"Slide number: (\d+)", markdown), ["2", "3"])
+        text = self.convert(slides="4,2,1,4")
+        self.assertEqual(re.findall(r"Slide number: (\d+)", text), ["1", "4"])
+        self.assertNotIn("Hidden", text)
+        text = self.convert(slides="2-3", skip_hidden=False)
+        self.assertEqual(re.findall(r"Slide number: (\d+)", text), ["2", "3"])
 
     def test_hidden_only_selection_is_empty(self):
         self.assertEqual(self.convert(slides="2-3"), "")
@@ -113,30 +90,30 @@ class Pptx2mdTests(unittest.TestCase):
         self.assertEqual(self.convert(), "")
 
     def test_without_markers(self):
-        markdown = self.convert(markers=False)
-        self.assertNotIn("Slide number:", markdown)
-        self.assertNotIn("Hidden", markdown)
-        self.assertEqual(markdown.count("\n\n---\n\n"), 2)
+        text = self.convert(markers=False)
+        self.assertNotIn("Slide number:", text)
+        self.assertNotIn("Hidden", text)
+        self.assertEqual(text.count("\n\n---\n\n"), 2)
 
     def test_ocr_is_opt_in_and_text_is_added_to_its_slide(self):
         self.add_image_to_first_slide()
         recognize = Mock(return_value="Recognized picture text")
         failed_dir = self.source.parent / "failed-images"
-        with patch.dict(self.namespace, {
-                "_md_check_ocr_platform": Mock(),
-                "_md_require_vision": Mock(),
-                "_md_vision_ocr": recognize,
+        with patch.dict(vars(markdown), {
+                "_check_ocr_platform": Mock(),
+                "_require_vision": Mock(),
+                "_vision_ocr": recognize,
         }):
             default_markdown = self.convert()
             self.assertNotIn("Recognized picture text", default_markdown)
             recognize.assert_not_called()
 
-            markdown = self.convert(
+            text = self.convert(
                 ocr=True, ocr_failed_dir=failed_dir, overwrite=True
             )
 
-        self.assertIn("<!-- Slide number: 1 -->", markdown)
-        self.assertIn("*[Image OCR]*\n\nRecognized picture text\n\n*[End OCR]*", markdown)
+        self.assertIn("<!-- Slide number: 1 -->", text)
+        self.assertIn("*[Image OCR]*\n\nRecognized picture text\n\n*[End OCR]*", text)
         recognize.assert_called_once()
         self.assertEqual(recognize.call_args.args[1], "accurate")
         self.assertEqual(recognize.call_args.args[2], "english")
@@ -169,7 +146,7 @@ class Pptx2mdTests(unittest.TestCase):
         cover.fill.fore_color.rgb = RGBColor(255, 255, 255)
 
         image_data, name, extension = next(
-            iter(self.namespace["_md_pptx_image_blobs"](slide))
+            iter(markdown._pptx_image_blobs(slide))
         )
         with Image.open(io.BytesIO(image_data)) as visible_image:
             self.assertEqual(visible_image.size, (70, 80))
@@ -203,9 +180,9 @@ class Pptx2mdTests(unittest.TestCase):
         cover.fill.fore_color.rgb = RGBColor(255, 255, 255)
         self.presentation.save(self.source)
         recognize = Mock()
-        with patch.dict(self.namespace, {
-                "_md_check_ocr_platform": Mock(),
-                "_md_vision_ocr": recognize,
+        with patch.dict(vars(markdown), {
+                "_check_ocr_platform": Mock(),
+                "_vision_ocr": recognize,
         }):
             self.convert(ocr=True)
         recognize.assert_not_called()
@@ -236,7 +213,7 @@ class Pptx2mdTests(unittest.TestCase):
         cover._element.spPr.solidFill.srgbClr.append(alpha)
 
         image_data, _, _ = next(
-            iter(self.namespace["_md_pptx_image_blobs"](slide))
+            iter(markdown._pptx_image_blobs(slide))
         )
         self.assertEqual(image_data, picture.image.blob)
 
@@ -272,7 +249,7 @@ class Pptx2mdTests(unittest.TestCase):
                 cover.rotation = cover_rotation
 
                 image_data, _, _ = next(
-                    iter(self.namespace["_md_pptx_image_blobs"](slide))
+                    iter(markdown._pptx_image_blobs(slide))
                 )
                 self.assertEqual(image_data, picture.image.blob)
 
@@ -306,7 +283,7 @@ class Pptx2mdTests(unittest.TestCase):
     def first_blob_pixels(self, slide):
         from PIL import Image
 
-        image_data, _, _ = next(iter(self.namespace["_md_pptx_image_blobs"](slide)))
+        image_data, _, _ = next(iter(markdown._pptx_image_blobs(slide)))
         with Image.open(io.BytesIO(image_data)) as image:
             return image.getpixel((4, 16)), image.getpixel((28, 16))
 
@@ -320,17 +297,17 @@ class Pptx2mdTests(unittest.TestCase):
     def test_pptx_ocr_ignores_rounded_round_rect_cover(self):
         slide = self.presentation.slides[0]
         picture, _ = self.add_picture_with_cover(slide, "roundRect", "16667")
-        image_data, _, _ = next(iter(self.namespace["_md_pptx_image_blobs"](slide)))
+        image_data, _, _ = next(iter(markdown._pptx_image_blobs(slide)))
         self.assertEqual(image_data, picture.image.blob)
 
     def test_pptx_ocr_ignores_hidden_cover_and_skips_hidden_picture(self):
         slide = self.presentation.slides[0]
         picture, cover = self.add_picture_with_cover(slide)
         cover._element.xpath("./p:nvSpPr/p:cNvPr")[0].set("hidden", "1")
-        image_data, _, _ = next(iter(self.namespace["_md_pptx_image_blobs"](slide)))
+        image_data, _, _ = next(iter(markdown._pptx_image_blobs(slide)))
         self.assertEqual(image_data, picture.image.blob)
         picture._element.xpath("./p:nvPicPr/p:cNvPr")[0].set("hidden", "1")
-        self.assertEqual(list(self.namespace["_md_pptx_image_blobs"](slide)), [])
+        self.assertEqual(list(markdown._pptx_image_blobs(slide)), [])
 
     def test_pptx_ocr_resolves_cover_in_scaled_group_and_later_top_level_cover(self):
         from pptx.dml.color import RGBColor
@@ -368,7 +345,7 @@ class Pptx2mdTests(unittest.TestCase):
             str(video_path), Inches(1), Inches(1), Inches(2), Inches(2),
             poster_frame_image=str(image_path),
         )
-        self.assertEqual(list(self.namespace["_md_pptx_image_blobs"](slide)), [])
+        self.assertEqual(list(markdown._pptx_image_blobs(slide)), [])
 
     def test_pptx_ocr_clips_pictures_to_slide_area(self):
         from PIL import Image
@@ -384,7 +361,7 @@ class Pptx2mdTests(unittest.TestCase):
         slide.shapes.add_picture(
             str(image_path), width + Inches(1), Inches(1), Inches(2), Inches(2)
         )
-        blobs = list(self.namespace["_md_pptx_image_blobs"](slide))
+        blobs = list(markdown._pptx_image_blobs(slide))
         self.assertEqual(len(blobs), 1)
         with Image.open(io.BytesIO(blobs[0][0])) as visible:
             self.assertEqual(visible.size, (20, 40))
@@ -400,7 +377,7 @@ class Pptx2mdTests(unittest.TestCase):
             if shape.placeholder_format.type == 18
         )
         placeholder.insert_picture(str(image_path))
-        blobs = list(self.namespace["_md_pptx_image_blobs"](slide))
+        blobs = list(markdown._pptx_image_blobs(slide))
         self.assertEqual(len(blobs), 1)
 
     def test_pptx_ocr_skips_unrenderable_images_when_filtering_is_needed(self):
@@ -424,12 +401,12 @@ class Pptx2mdTests(unittest.TestCase):
         cover.fill.solid()
         cover.fill.fore_color.rgb = RGBColor(255, 255, 255)
 
-        with (patch.dict(self.namespace, {
-                "_md_rasterize_emf_pdf": Mock(return_value=None),
+        with (patch.dict(vars(markdown), {
+                "_rasterize_emf_pdf": Mock(return_value=None),
         }), patch("PIL.Image.open", side_effect=OSError("unsupported image")),
               warnings.catch_warnings(record=True) as caught):
             warnings.simplefilter("always")
-            blobs = list(self.namespace["_md_pptx_image_blobs"](slide))
+            blobs = list(markdown._pptx_image_blobs(slide))
 
         self.assertEqual(blobs, [])
         self.assertEqual(len(caught), 1)
@@ -440,12 +417,12 @@ class Pptx2mdTests(unittest.TestCase):
         self.add_image_to_first_slide()
         recognize = Mock(return_value="Fast recognized text")
         failed_dir = self.source.parent / "failed-images"
-        with (patch.dict(self.namespace, {
-                "_md_check_ocr_platform": Mock(),
-                "_md_require_vision": Mock(),
-                "_md_vision_ocr": recognize,
+        with (patch.dict(vars(markdown), {
+                "_check_ocr_platform": Mock(),
+                "_require_vision": Mock(),
+                "_vision_ocr": recognize,
         }), redirect_stdout(io.StringIO()) as output):
-            status = self.namespace["_cli"](
+            status = cli.main(
                 [str(self.source), "--ocr", "--ocr-mode", "fast",
                  "--ocr-failed-dir", str(failed_dir), "--overwrite"],
                 command="pptx2md",
@@ -459,12 +436,12 @@ class Pptx2mdTests(unittest.TestCase):
     def test_ocr_cli_uses_requested_language(self):
         self.add_image_to_first_slide()
         recognize = Mock(return_value="Chinese recognized text")
-        with (patch.dict(self.namespace, {
-                "_md_check_ocr_platform": Mock(),
-                "_md_require_vision": Mock(),
-                "_md_vision_ocr": recognize,
+        with (patch.dict(vars(markdown), {
+                "_check_ocr_platform": Mock(),
+                "_require_vision": Mock(),
+                "_vision_ocr": recognize,
         }), redirect_stdout(io.StringIO())):
-            status = self.namespace["_cli"](
+            status = cli.main(
                 [str(self.source), "--ocr", "--ocr-language", "chinese"],
                 command="pptx2md",
             )
@@ -474,7 +451,7 @@ class Pptx2mdTests(unittest.TestCase):
     def test_ocr_mode_requires_ocr_on_cli(self):
         with redirect_stderr(io.StringIO()) as errors:
             with self.assertRaises(SystemExit) as result:
-                self.namespace["_cli"](
+                cli.main(
                     [str(self.source), "--ocr-mode", "fast"], command="pptx2md"
                 )
         self.assertEqual(result.exception.code, 2)
@@ -483,7 +460,7 @@ class Pptx2mdTests(unittest.TestCase):
     def test_ocr_language_requires_ocr_on_cli(self):
         with redirect_stderr(io.StringIO()) as errors:
             with self.assertRaises(SystemExit) as result:
-                self.namespace["_cli"](
+                cli.main(
                     [str(self.source), "--ocr-language", "chinese"],
                     command="pptx2md",
                 )
@@ -493,7 +470,7 @@ class Pptx2mdTests(unittest.TestCase):
     def test_ocr_failed_dir_requires_ocr_on_cli(self):
         with redirect_stderr(io.StringIO()) as errors:
             with self.assertRaises(SystemExit) as result:
-                self.namespace["_cli"](
+                cli.main(
                     [str(self.source), "--ocr-failed-dir", "failed-images"],
                     command="pptx2md",
                 )
@@ -507,7 +484,7 @@ class Pptx2mdTests(unittest.TestCase):
     def test_vision_ocr_rejects_non_macos(self):
         with patch.object(sys, "platform", "linux"):
             with self.assertRaisesRegex(OSError, "only on macOS"):
-                self.namespace["_md_require_vision"]()
+                markdown._require_vision()
 
     def test_vision_ocr_uses_requested_level_and_languages(self):
         from PIL import Image
@@ -542,7 +519,7 @@ class Pptx2mdTests(unittest.TestCase):
                           "Vision": vision, "Foundation": foundation
                       })):
                     self.assertEqual(
-                        self.namespace["_md_vision_ocr"](image_data, mode, language),
+                        markdown._vision_ocr(image_data, mode, language),
                         "",
                     )
                 request.setRecognitionLevel_.assert_called_once_with(level)
@@ -552,12 +529,12 @@ class Pptx2mdTests(unittest.TestCase):
         with (patch.object(sys, "platform", "darwin"),
               patch.dict(sys.modules, {"Vision": None})):
             with self.assertRaisesRegex(ImportError, "pyobjc-framework-Vision"):
-                self.namespace["_md_require_vision"]()
+                markdown._require_vision()
 
     def test_vision_ocr_skips_invalid_image_with_warning(self):
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            result = self.namespace["_md_vision_ocr"](
+            result = markdown._vision_ocr(
                 b"not an image", context="PowerPoint slide 2"
             )
         self.assertEqual(result, "")
@@ -591,7 +568,7 @@ class Pptx2mdTests(unittest.TestCase):
               patch.dict(sys.modules, {"Vision": vision, "Foundation": foundation}),
               warnings.catch_warnings(record=True) as caught):
             warnings.simplefilter("always")
-            result = self.namespace["_md_vision_ocr"](
+            result = markdown._vision_ocr(
                 image.getvalue(), context="PowerPoint slide 3",
                 failed_dir=failed_dir,
                 failed_name="deck-slide-3-Graphic 1",
@@ -630,7 +607,7 @@ class Pptx2mdTests(unittest.TestCase):
         with (patch.object(sys, "platform", "darwin"),
               patch.dict(sys.modules, {"Vision": vision, "Foundation": foundation})):
             with self.assertRaisesRegex(OSError, "Apple Vision OCR failed"):
-                self.namespace["_md_vision_ocr"](
+                markdown._vision_ocr(
                     image_data,
                     context="PowerPoint slide 4, picture 'Graphic 1'",
                     failed_dir=failed_dir,
@@ -643,7 +620,7 @@ class Pptx2mdTests(unittest.TestCase):
 
     def test_failed_ocr_image_saves_without_overwriting_existing_files(self):
         failed_dir = self.source.parent / "failed-images"
-        save_failed = self.namespace["_md_save_failed_ocr_image"]
+        save_failed = markdown._save_failed_ocr_image
 
         first = save_failed(b"first", failed_dir, "slide/1", ".PNG")
         second = save_failed(b"second", failed_dir, "slide/1", ".PNG")
@@ -655,7 +632,7 @@ class Pptx2mdTests(unittest.TestCase):
 
     def test_failed_ocr_image_overwrite_replaces_same_named_file(self):
         failed_dir = self.source.parent / "failed-images"
-        save_failed = self.namespace["_md_save_failed_ocr_image"]
+        save_failed = markdown._save_failed_ocr_image
 
         first = save_failed(b"first", failed_dir, "slide/1", ".PNG")
         replaced = save_failed(
@@ -667,12 +644,12 @@ class Pptx2mdTests(unittest.TestCase):
         self.assertEqual(first.read_bytes(), b"replacement")
 
     def test_pptx_with_no_embedded_images_still_converts(self):
-        with (patch.dict(self.namespace, {"_md_check_ocr_platform": Mock()}),
+        with (patch.dict(vars(markdown), {"_check_ocr_platform": Mock()}),
               redirect_stdout(io.StringIO()) as output):
-            markdown = self.namespace["pptx2md"](self.source, ocr=True)
-        self.assertEqual(output.getvalue(), markdown)
-        self.assertIn("Visible first", markdown)
-        self.assertNotIn("Image OCR", markdown)
+            text = markdown.pptx2md(self.source, ocr=True)
+        self.assertEqual(output.getvalue(), text)
+        self.assertIn("Visible first", text)
+        self.assertNotIn("Image OCR", text)
 
     def test_pptx_linked_picture_is_silently_skipped(self):
         from pptx.enum.shapes import MSO_SHAPE_TYPE
@@ -688,7 +665,7 @@ class Pptx2mdTests(unittest.TestCase):
         picture._pic.blipFill.blip.attrib.pop(qn("r:embed"))
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            blobs = list(self.namespace["_md_pptx_image_blobs"](slide))
+            blobs = list(markdown._pptx_image_blobs(slide))
         self.assertEqual(blobs, [])
         self.assertEqual(caught, [])
 
@@ -704,13 +681,13 @@ class Pptx2mdTests(unittest.TestCase):
         picture._pic.blipFill.blip.attrib.pop(qn("r:embed"))
         self.presentation.save(self.source)
         recognize = Mock()
-        with (patch.dict(self.namespace, {
-                "_md_check_ocr_platform": Mock(),
-                "_md_vision_ocr": recognize,
+        with (patch.dict(vars(markdown), {
+                "_check_ocr_platform": Mock(),
+                "_vision_ocr": recognize,
         }), warnings.catch_warnings(record=True) as caught):
             warnings.simplefilter("always")
-            markdown = self.convert(ocr=True)
-        self.assertIn("Visible first", markdown)
+            text = self.convert(ocr=True)
+        self.assertIn("Visible first", text)
         self.assertEqual(caught, [])
         recognize.assert_not_called()
 
@@ -727,12 +704,12 @@ class Pptx2mdTests(unittest.TestCase):
         self.presentation.save(self.source)
         errors = io.StringIO()
         recognize = Mock()
-        with (patch.dict(self.namespace, {
-                "_md_check_ocr_platform": Mock(),
-                "_md_vision_ocr": recognize,
+        with (patch.dict(vars(markdown), {
+                "_check_ocr_platform": Mock(),
+                "_vision_ocr": recognize,
         }),
               redirect_stderr(errors), redirect_stdout(io.StringIO())):
-            status = self.namespace["_cli"](
+            status = cli.main(
                 [str(self.source), "--ocr"], command="pptx2md"
             )
 
@@ -755,11 +732,11 @@ class Pptx2mdTests(unittest.TestCase):
             return ""
 
         errors = io.StringIO()
-        with (patch.dict(self.namespace, {
-                "_md_check_ocr_platform": Mock(),
-                "_md_vision_ocr": skip_vision,
+        with (patch.dict(vars(markdown), {
+                "_check_ocr_platform": Mock(),
+                "_vision_ocr": skip_vision,
         }), redirect_stderr(errors), redirect_stdout(io.StringIO())):
-            status = self.namespace["_cli"](
+            status = cli.main(
                 [str(self.source), "--ocr"], command="pptx2md"
             )
 
@@ -776,17 +753,17 @@ class Pptx2mdTests(unittest.TestCase):
         for flags, expected in (([], ["1", "4", "5"]),
                                 (["--include-hidden"], ["1", "2", "3", "4", "5"])):
             with self.subTest(flags=flags), redirect_stdout(io.StringIO()) as output:
-                status = self.namespace["_cli"]([str(self.source), *flags], command="pptx2md")
+                status = cli.main([str(self.source), *flags], command="pptx2md")
             self.assertEqual(status, 0)
             self.assertEqual(re.findall(r"Slide number: (\d+)", output.getvalue()), expected)
 
     def test_cli_help_for_all_converters(self):
-        for command in self.namespace["_CLI_COMMANDS"]:
+        for command in cli._COMMANDS:
             for flag in ("-h", "--help"):
                 with self.subTest(command=command, flag=flag):
                     with redirect_stdout(io.StringIO()) as output:
                         with self.assertRaises(SystemExit) as result:
-                            self.namespace["_cli"]([flag], command=command)
+                            cli.main([flag], command=command)
                     self.assertEqual(result.exception.code, 0)
                     help_text = output.getvalue()
                     self.assertIn(f"Usage:\n    {command} ", help_text)
@@ -805,18 +782,83 @@ class Pptx2mdTests(unittest.TestCase):
                         self.assertIn("--ocr-failed-dir", help_text)
 
     def test_cli_without_arguments_shows_help(self):
-        for command in self.namespace["_CLI_COMMANDS"]:
+        for command in cli._COMMANDS:
             with self.subTest(command=command), redirect_stdout(io.StringIO()) as output:
-                status = self.namespace["_cli"]([], command=command)
+                status = cli.main([], command=command)
             self.assertEqual(status, 0)
             self.assertIn(f"Usage:\n    {command} ", output.getvalue())
 
 
-class OfficeOcrTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.namespace = load_cli()
+class MissingPackageTests(EzTestCase):
+    def test_without_markitdown(self):
+        self.patch_modules({"markitdown": None})
+        self.write("a.docx")
+        for function in (ez.docx2md, ez.pptx2md):
+            with self.subTest(function=function.__name__), self.assertRaisesRegex(ImportError, "needs the package markitdown"):
+                function("a.docx")
+        errors = io.StringIO()
+        with redirect_stderr(errors), self.assertRaises(SystemExit) as ended:
+            cli.main(["a.docx"], command="docx2md")
+        self.assertEqual(ended.exception.code, 1)
+        self.assertIn("needs the package markitdown", errors.getvalue())
 
+    def test_pdf2md_without_pymupdf4llm(self):
+        with pymupdf.open() as document:
+            document.new_page().insert_text((72, 100), "plain words")
+            document.save("a.pdf")
+        self.patch_modules({"pymupdf4llm": None})
+        with self.assertWarnsRegex(UserWarning, "Plain text only"):
+            self.assertIn("plain words", self.quietly(ez.pdf2md, "a.pdf"))
+
+
+class PdfTests(EzTestCase):
+    @unittest.skipUnless(PDF_LAYOUT, "needs pymupdf4llm")
+    def test_pdf2md(self):
+        with pymupdf.open() as document:
+            for number, title in enumerate(("First", "Second", "Third"), 1):
+                page = document.new_page()
+                page.insert_text((72, 100), title + " title", fontsize=24)
+                page.insert_text((72, 150), f"Words on page {number}.")
+            document.save("a.pdf")
+        ez.pdf2md("a.pdf", pages="3,2", out="a.md")
+        content = Path("a.md").read_text(encoding="utf-8")
+        self.assertRegex(content, r"(?s)^<!-- Page number: 2 -->\n#+ .*Second title.*Words on page 2.*<!-- Page number: 3 -->\n#+ .*Third title")
+        self.assertNotIn("First", content)
+        self.assertIn("\n\n---\n\n", self.quietly(ez.pdf2md, "a.pdf", markers=False))
+        with self.assertRaises(FileExistsError):
+            ez.pdf2md("a.pdf", out="a.md")
+
+    def test_pdf2md_with_a_password(self):
+        with pymupdf.open() as document:
+            document.new_page()
+            document.save("a.pdf", encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="u", owner_pw="o")
+        with self.assertRaisesRegex(PermissionError, "password"):
+            ez.pdf2md("a.pdf")
+
+    def test_pdfann2md(self):
+        with pymupdf.open() as document:
+            page = document.new_page()
+            page.insert_text((72, 100), "some marked words here")
+            page.insert_text((72, 120), "and struck ones")
+            page.add_highlight_annot(page.search_for("marked words"))
+            page.add_strikeout_annot(page.search_for("struck"))
+            page.add_text_annot((300, 100), "my note")
+            document.save("a.pdf")
+        before = Path("a.pdf").read_bytes()
+        self.write("notes.md", "older")
+        printed = self.output(ez.pdfann2md, "a.pdf", "notes.md", update_metadata=False)
+        notes = Path("notes.md").read_text(encoding="utf-8")
+        for text in ("marked words", "struck", "my note"):
+            self.assertIn(text, printed)
+            self.assertIn(text, notes)
+        self.assertNotIn("some", notes)
+        self.assertTrue(notes.endswith("older"))
+        self.assertEqual(Path("a.pdf").read_bytes(), before)
+        with self.assertRaisesRegex(ValueError, "mode must be"):
+            ez.pdfann2md("a.pdf", mode=5)
+
+
+class OfficeOcrTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -879,7 +921,7 @@ class OfficeOcrTests(unittest.TestCase):
                   "Vision": vision, "Foundation": foundation
               })):
             self.assertEqual(
-                self.namespace["_md_vision_ocr"](
+                markdown._vision_ocr(
                     emf_data, context="PowerPoint slide 24"
                 ),
                 "",
@@ -940,7 +982,7 @@ class OfficeOcrTests(unittest.TestCase):
                   "Vision": vision, "Foundation": foundation
               })):
             with self.assertRaisesRegex(OSError, "Apple Vision OCR failed"):
-                self.namespace["_md_vision_ocr"](
+                markdown._vision_ocr(
                     emf_data,
                     context="PowerPoint slide 24",
                     failed_dir=failed_dir,
@@ -956,6 +998,7 @@ class OfficeOcrTests(unittest.TestCase):
             self.assertGreater(image.width, 100)
             self.assertGreater(image.height, 80)
 
+    @unittest.skipUnless(MARKITDOWN, "needs markitdown")
     def test_docx_ocr_is_inserted_after_embedded_image(self):
         from docx import Document
         from docx.shared import Inches
@@ -966,17 +1009,17 @@ class OfficeOcrTests(unittest.TestCase):
         document.save(source)
         recognize = Mock(return_value="Word image text")
         failed_dir = self.root / "failed-images"
-        with patch.dict(self.namespace, {
-                "_md_check_ocr_platform": Mock(),
-                "_md_require_vision": Mock(),
-                "_md_vision_ocr": recognize,
+        with patch.dict(vars(markdown), {
+                "_check_ocr_platform": Mock(),
+                "_require_vision": Mock(),
+                "_vision_ocr": recognize,
         }), redirect_stdout(io.StringIO()) as output:
-            markdown = self.namespace["docx2md"](
+            text = ez.docx2md(
                 source, ocr=True, ocr_failed_dir=failed_dir, overwrite=True
             )
-        self.assertEqual(output.getvalue(), markdown)
-        self.assertIn("Word image text", markdown)
-        self.assertIn("\n[Image OCR]", markdown)
+        self.assertEqual(output.getvalue(), text)
+        self.assertIn("Word image text", text)
+        self.assertIn("\n[Image OCR]", text)
         recognize.assert_called_once()
         self.assertIn(repr(str(source)), recognize.call_args.args[3])
         self.assertEqual(recognize.call_args.kwargs["failed_dir"], str(failed_dir))
@@ -995,18 +1038,18 @@ class OfficeOcrTests(unittest.TestCase):
         workbook.save(source)
         recognize = Mock(return_value="Spreadsheet image text")
         failed_dir = self.root / "failed-images"
-        with patch.dict(self.namespace, {
-                "_md_check_ocr_platform": Mock(),
-                "_md_require_vision": Mock(),
-                "_md_vision_ocr": recognize,
+        with patch.dict(vars(markdown), {
+                "_check_ocr_platform": Mock(),
+                "_require_vision": Mock(),
+                "_vision_ocr": recognize,
         }), redirect_stdout(io.StringIO()) as output:
-            markdown = self.namespace["xlsx2md"](
+            text = ez.xlsx2md(
                 source, ocr=True, ocr_failed_dir=failed_dir, overwrite=True
             )
-        self.assertEqual(output.getvalue(), markdown)
-        self.assertIn("## Summary", markdown)
-        self.assertIn("### OCR from image near B2", markdown)
-        self.assertIn("Spreadsheet image text", markdown)
+        self.assertEqual(output.getvalue(), text)
+        self.assertIn("## Summary", text)
+        self.assertIn("### OCR from image near B2", text)
+        self.assertIn("Spreadsheet image text", text)
         recognize.assert_called_once()
         self.assertIn(repr(str(source)), recognize.call_args.args[3])
         self.assertEqual(recognize.call_args.kwargs["failed_dir"], str(failed_dir))
@@ -1039,17 +1082,17 @@ class OfficeOcrTests(unittest.TestCase):
         failed_dir.mkdir()
         existing_failed_image = failed_dir / "broken-Sheet-B2.bmp"
         existing_failed_image.write_bytes(b"old image")
-        with (patch.dict(self.namespace, {
-                "_md_check_ocr_platform": Mock(),
-                "_md_vision_ocr": recognize,
+        with (patch.dict(vars(markdown), {
+                "_check_ocr_platform": Mock(),
+                "_vision_ocr": recognize,
         }), warnings.catch_warnings(record=True) as caught,
                 redirect_stdout(io.StringIO())):
             warnings.simplefilter("always")
-            markdown = self.namespace["xlsx2md"](
+            text = ez.xlsx2md(
                 broken_source, ocr=True, ocr_failed_dir=failed_dir,
                 overwrite=True,
             )
-        self.assertIn("## Sheet", markdown)
+        self.assertIn("## Sheet", text)
         self.assertEqual(len(caught), 1)
         self.assertIn(repr(str(broken_source)), str(caught[0].message))
         self.assertIn("worksheet 'Sheet', image near B2", str(caught[0].message))

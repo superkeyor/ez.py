@@ -1,6 +1,7 @@
 """Shared base for tests that import the real ez package and call its functions."""
 
 from contextlib import redirect_stdout
+from importlib.util import find_spec
 import io
 import os
 from pathlib import Path
@@ -13,14 +14,21 @@ from unittest.mock import patch
 import warnings
 
 
+# What Python or a package will remove must be fixed in ez; the same warning inside a package does not matter here.
+warnings.filterwarnings("error", category=DeprecationWarning, module=r"ez(\.|$)")
+warnings.filterwarnings("error", category=FutureWarning, module=r"ez(\.|$)")
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-with warnings.catch_warnings():
-    warnings.simplefilter("ignore")
-    from ez import ez
+import ez
+import ez.secrets
 
 WINDOWS = sys.platform == "win32"
 LINUX = sys.platform.startswith("linux")
+# An Intel Mac has none of these.
+MARKITDOWN = bool(find_spec("markitdown"))
+PDF_LAYOUT = bool(find_spec("pymupdf4llm"))
+PARQUET = bool(find_spec("pyarrow"))
 
 
 def fake_module(name, **attributes):
@@ -39,9 +47,9 @@ class EzTestCase(unittest.TestCase):
         self.root = Path(directory.name).resolve()
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.root)
-        self.addCleanup(ez.debug, 0)
-        self.patch(ez, "_pysecrets", None)
-        self.patch(ez, "_ep_load", lambda: {})
+        self.addCleanup(ez.debug, False)
+        self.patch_environment(EZ_CONFIG_DIR=self.path("settings"))
+        self.patch(ez.secrets, "_vault", lambda file: ({}, "tests have no vault"))
         connect = socket.socket.connect
 
         def local_only(sock, address):
@@ -59,6 +67,12 @@ class EzTestCase(unittest.TestCase):
     def patch_modules(self, modules):
         """Replace imported modules, given as {name: module}, until the test ends."""
         patcher = patch.dict(sys.modules, modules)
+        self.addCleanup(patcher.stop)
+        patcher.start()
+
+    def patch_environment(self, **variables):
+        """Set environment variables until the test ends."""
+        patcher = patch.dict(os.environ, variables)
         self.addCleanup(patcher.stop)
         patcher.start()
 

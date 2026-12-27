@@ -19,7 +19,7 @@ if [ -n "$FAKE_EP_FAIL" ]; then echo "no client key" >&2; exit 1; fi
 if [ "$1" = "print" ]; then echo "EMAIL=fa**"; exit 0; fi
 if [ "$2" = "other" ]; then export TOKEN=other-token; fi
 shift 3
-EMAIL=fake@example.test GSHEET_KEY='{"k": 1}' ODD='{abc123' exec "$@"
+EMAIL=fake@example.test GOOGLE_KEY='{"k": 1}' ODD='{abc123' exec "$@"
 """
 
 
@@ -32,7 +32,7 @@ class EpTests(EzTestCase):
         self.log = self.root / "calls.log"
         os.chmod(self.write("bin/ep", FAKE_EP), 0o755)
         self.patch_environment(PATH=self.path("bin") + os.pathsep + os.environ["PATH"], FAKE_EP_LOG=str(self.log))
-        for name in ("EMAIL", "GSHEET_KEY", "TOKEN", "ODD", "MISSING", "FAKE_EP_FAIL"):
+        for name in ("EMAIL", "GOOGLE_KEY", "TOKEN", "ODD", "MISSING", "FAKE_EP_FAIL"):
             os.environ.pop(name, None)
 
     def calls(self):
@@ -50,14 +50,14 @@ class EpTests(EzTestCase):
         self.assertEqual(ez.ep("EMAIL"), "env@example.test")
 
     def test_each_vault_is_read_once(self):
-        for name, file in (("EMAIL", "ez"), ("GSHEET_KEY", "ez"), ("TOKEN", "other"), ("EMAIL", "ez")):
+        for name, file in (("EMAIL", "ez"), ("GOOGLE_KEY", "ez"), ("TOKEN", "other"), ("EMAIL", "ez")):
             ez.ep(name, file=file)
         self.assertEqual([call.split(" -- ")[0] for call in self.calls()], ["run ez", "run other"])
         with self.assertRaisesRegex(KeyError, "not in the ep vault file ez"):
             ez.ep("TOKEN")
 
     def test_json_becomes_a_dictionary(self):
-        self.assertEqual((ez.ep("GSHEET_KEY"), ez.ep("ODD")), ({"k": 1}, "{abc123"))
+        self.assertEqual((ez.ep("GOOGLE_KEY"), ez.ep("ODD")), ({"k": 1}, "{abc123"))
 
     def test_a_missing_secret_says_why(self):
         os.environ["FAKE_EP_FAIL"] = "1"

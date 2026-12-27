@@ -289,18 +289,18 @@ class CalendarTests(GoogleCase):
 
 class SignInTests(EzTestCase):
     CLIENT = {"client_id": "i", "client_secret": "not-real", "auth_uri": "https://a.test", "token_uri": "https://t.test"}
-    SCOPE = "https://www.googleapis.com/auth/drive"
+    SCOPES = ["https://www.googleapis.com/auth/drive", "https://www.googleapis.com/auth/calendar"]
 
     def token(self, **changes):
         folder = self.root / "settings"
         folder.mkdir(exist_ok=True)
         content = {"token": "old", "refresh_token": "r", "client_id": "i", "client_secret": "not-real", "token_uri": "https://t.test",
-                   "scopes": [self.SCOPE], "expiry": "2100-01-01T00:00:00Z"} | changes
-        (folder / "token.json").write_text(json.dumps(content))
-        return folder / "token.json"
+                   "scopes": self.SCOPES, "expiry": "2100-01-01T00:00:00Z"} | changes
+        (folder / "google_token.json").write_text(json.dumps(content))
+        return folder / "google_token.json"
 
     def sign_in(self):
-        return ez.google._sign_in("KEY", "token.json", self.SCOPE)
+        return ez.google._sign_in()
 
     def test_a_valid_token_is_used(self):
         self.token()
@@ -328,7 +328,7 @@ class SignInTests(EzTestCase):
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
     def test_bad_tokens_are_kept_and_explained(self):
-        for changes in ({"scopes": ["other"]}, {"expiry": "2000-01-01T00:00:00Z", "refresh_token": None}):
+        for changes in ({"scopes": self.SCOPES[:1]}, {"expiry": "2000-01-01T00:00:00Z", "refresh_token": None}):
             path = self.token(**changes)
             before = path.read_text()
             with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "Remove it to sign in again"):
@@ -346,9 +346,15 @@ class SignInTests(EzTestCase):
         self.sign_in()
         return flow.from_client_config.return_value.run_local_server.call_args.kwargs
 
+    def test_one_sign_in_is_for_all_services(self):
+        self.token()
+        for name, host in (("drive", "www.googleapis.com"), ("sheets", "sheets.googleapis.com"), ("calendar", "www.googleapis.com")):
+            with self.subTest(name=name):
+                self.assertIn(host, ez.google._service(name)._baseUrl)
+
     def test_first_sign_in(self):
         self.assertEqual(self.sign_in_with({"installed": self.CLIENT})["port"], 0)
-        self.assertEqual((self.root / "settings/token.json").read_text(), '{"token": "first"}')
+        self.assertEqual((self.root / "settings/google_token.json").read_text(), '{"token": "first"}')
 
     def test_first_sign_in_with_a_web_client(self):
         options = self.sign_in_with({"web": self.CLIENT | {"redirect_uris": ["https://x.test/", "http://localhost:8080/"]}})

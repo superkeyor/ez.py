@@ -36,11 +36,9 @@ class DriveAndSheetTests(LiveCase):
         self.addCleanup(self.gd.delete, self.folder, permanent=True)
 
     def new_sheet(self):
-        """Make a spreadsheet and share it with the service account, as a user would."""
+        """Make a spreadsheet."""
         about = {"name": "ez live test", "mimeType": "application/vnd.google-apps.spreadsheet", "parents": [self.folder]}
         sheet_id = self.gd.service.files().create(body=about, fields="id").execute()["id"]
-        account = {"type": "user", "role": "writer", "emailAddress": ez.ep("GSHEET_KEY")["client_email"]}
-        self.gd.service.permissions().create(fileId=sheet_id, body=account, sendNotificationEmail=False).execute()
         return ez.GSheet(sheet_id)
 
     def test_drive(self):

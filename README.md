@@ -323,11 +323,17 @@ docx2md report.docx --ocr --ocr-mode fast --ocr-failed-dir failed
 | Gmail | `EMAIL`, `PASSWORD`: an [app password](https://support.google.com/accounts/answer/185833) |
 | Yahoo Mail | `YEMAIL`, `YPASSWORD`: an app password |
 | Dropbox | `DROPBOX_ACCESS_TOKEN` |
-| Google Drive | `GDRIVE_KEY`: the JSON of an OAuth client from the Google Cloud Console |
-| Google Calendar | `GCAL_KEY`: the same kind of JSON |
-| Google Sheets | `GSHEET_KEY`: the JSON key of a service account. Share each sheet with its `client_email` as editor |
+| Google Drive, Sheets and Calendar | `GOOGLE_KEY`: the JSON of an OAuth client from the Google Cloud Console |
 
-Drive and Calendar open the browser for the first sign-in, and keep a token in `~/.config/ez`, readable only by you. Set `EZ_CONFIG_DIR` for another folder, or make `~/.config/ez` a link to a private folder that your computers share: then you sign in once for all. To sign in again, delete the token. An OAuth client of the kind "Web application" also needs a redirect address such as `http://localhost:8080/`, in the Cloud Console and in the JSON.
+The first use of Google opens the browser. This one sign-in is for Drive, Sheets and Calendar: ez can then open everything that you can open there. The token is kept in `~/.config/ez/google_token.json`, readable only by you. Set `EZ_CONFIG_DIR` for another folder, or make `~/.config/ez` a link to a private folder that your computers share: then you sign in once for all. For a server without a browser, copy the token there. To sign in again, delete the token.
+
+To get `GOOGLE_KEY`, in the [Google Cloud Console](https://console.cloud.google.com/apis/credentials):
+
+1. Enable the APIs for Drive, Sheets and Calendar in your project.
+2. Create an OAuth client ID of the kind "Desktop app", and download its JSON.
+3. Under "Audience", set the app to "In production". With "Testing" you must sign in again every 7 days.
+
+A client of the kind "Web application" also works, but needs a redirect address such as `http://localhost:8080/`, in the Cloud Console and in the JSON.
 
 ## Publishing
 

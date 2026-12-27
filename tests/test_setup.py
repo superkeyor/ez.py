@@ -138,7 +138,7 @@ class BuiltArtifactTests(unittest.TestCase):
         shutil.copy2(ROOT / "ez/__init__.py", package)
         private_files = (
             "gdrive_secrets.json", "gdrive_token.json",
-            "gcal_secrets.json", "gcal_token.pickle",
+            "gcal_secrets.json", "gcal_token.pickle", "google_token.json",
         )
         for name in private_files:
             (package / name).write_text('{"test": "not-a-real-credential"}')

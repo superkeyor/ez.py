@@ -1,7 +1,6 @@
 """Google Drive, Sheets and Calendar, with Google's own client.
 
-Drive and Calendar sign in once in the browser and keep their tokens in ~/.config/ez. Sheets uses a service account:
-share each sheet with the address in GSHEET_KEY (client_email) as editor.
+One sign-in in the browser is for all three. Its token is kept in ~/.config/ez. The key of the program is GOOGLE_KEY in ep.
 """
 
 import copy
@@ -19,12 +18,16 @@ from .values import isempty
 
 # ---------------------------------------------------------------- sign in
 
-def _client_settings(secret):
-    """Return a Google OAuth client from the vault, after checking it."""
-    client = ep(secret)
+# Sheets has no scope of its own here: the one for Drive includes it.
+_SCOPES = ["https://www.googleapis.com/auth/drive", "https://www.googleapis.com/auth/calendar"]
+
+
+def _client_settings():
+    """Return the Google OAuth client from the vault, after checking it."""
+    client = ep("GOOGLE_KEY")
     settings = client.get("installed", client.get("web")) if isinstance(client, dict) else None
     if not isinstance(settings, dict) or not all(settings.get(key) for key in ("client_id", "client_secret", "auth_uri", "token_uri")):
-        raise ValueError(f"{secret} must hold the OAuth client settings that Google gives as a JSON file.")
+        raise ValueError("GOOGLE_KEY must hold the OAuth client settings that Google gives as a JSON file.")
     return client
 
 
@@ -40,18 +43,18 @@ def _callback(client):
                      "Add it to the client in the Google Cloud Console, and to redirect_uris in the vault.")
 
 
-def _sign_in(secret, token_name, scope):
-    """Return credentials for Drive or Calendar: from the saved token, renewed if needed, or from a sign-in in the browser."""
+def _sign_in():
+    """Return credentials for Google: from the saved token, renewed if needed, or from a sign-in in the browser."""
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
 
-    path = config_dir() / token_name
+    path = config_dir() / "google_token.json"
     if path.exists():
         try:
             credentials = Credentials.from_authorized_user_info(json.loads(path.read_text(encoding="utf-8")))
         except ValueError:
             raise ValueError(f"{path} is not a valid token. Remove it to sign in again.") from None
-        if not credentials.has_scopes([scope]):
+        if not credentials.has_scopes(_SCOPES):
             raise ValueError(f"The token {path} does not allow this. Remove it to sign in again.")
         if credentials.valid:
             return credentials
@@ -63,8 +66,8 @@ def _sign_in(secret, token_name, scope):
             return credentials  # not saved: only the part that lasts an hour is new, and computers can share this file
     else:
         from google_auth_oauthlib.flow import InstalledAppFlow
-        client = _client_settings(secret)
-        flow = InstalledAppFlow.from_client_config(client, [scope])
+        client = _client_settings()
+        flow = InstalledAppFlow.from_client_config(client, _SCOPES)
         credentials = flow.run_local_server(**_callback(client), access_type="offline", prompt="consent")
     save_private(path, credentials.to_json())
     return credentials
@@ -73,13 +76,8 @@ def _sign_in(secret, token_name, scope):
 def _service(name):
     """Return Google's client for drive, sheets or calendar. Tests replace this function."""
     from googleapiclient.discovery import build
-    if name == "sheets":
-        from google.oauth2.service_account import Credentials
-        credentials = Credentials.from_service_account_info(ep("GSHEET_KEY"), scopes=["https://www.googleapis.com/auth/spreadsheets"])
-        return build("sheets", "v4", credentials=credentials, cache_discovery=False)
-    if name == "drive":
-        return build("drive", "v3", credentials=_sign_in("GDRIVE_KEY", "gdrive_token.json", "https://www.googleapis.com/auth/drive"), cache_discovery=False)
-    return build("calendar", "v3", credentials=_sign_in("GCAL_KEY", "gcal_token.json", "https://www.googleapis.com/auth/calendar"), cache_discovery=False)
+    version = {"drive": "v3", "sheets": "v4", "calendar": "v3"}[name]
+    return build(name, version, credentials=_sign_in(), cache_discovery=False)
 
 
 def _ask(request):

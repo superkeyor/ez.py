@@ -174,9 +174,9 @@ ez.DBox().download("/folder/data.json")
 ```
 
 - `gmailget` reads only unread mails, marks them as read, and saves attachments in the current folder. `mark_seen=False` and `attachments=False` change this.
-- The names in ep: `EMAIL PASSWORD YEMAIL YPASSWORD GDRIVE_KEY GCAL_KEY GSHEET_KEY DROPBOX_ACCESS_TOKEN`.
+- The names in ep: `EMAIL PASSWORD YEMAIL YPASSWORD GOOGLE_KEY DROPBOX_ACCESS_TOKEN`.
 - Each use of a `GSheet` asks Google, at most 60 times a minute. Keep a result that you need again: `rows = jan.values`.
-- Drive and Calendar open the browser for the first sign-in. The tokens are kept in `~/.config/ez`.
+- Google opens the browser for the first sign-in, one for Drive, Sheets and Calendar. The token is kept in `~/.config/ez`.
 
 ## Desktop
 

@@ -7,7 +7,7 @@ Text in pictures can be read with Apple Vision, on a Mac.
 import os
 import re
 import sys
-from typing import Any
+from typing import Any, Callable
 
 from ._core import Flag, PathArg, Whole, absolute, replace_file, typed
 from .files import fls
@@ -984,7 +984,7 @@ def _nearest(middles, corner):
 
 
 def _annotations(page):
-    """Return the marked texts and the notes on a page, in reading order."""
+    """Return the marked texts and the notes on a page, in reading order, each with the comment on it or ""."""
     import pymupdf
 
     # reading the text of a page takes long, and most pages have no annotations
@@ -1000,6 +1000,7 @@ def _annotations(page):
     found = []
     for annotation in page.annots() or ():
         kind = annotation.type[1]
+        comment = " ".join(annotation.info.get("content", "").split())
         if kind in ("Highlight", "Underline", "Squiggly", "StrikeOut"):
             corners = annotation.vertices or []
             areas = [pymupdf.Quad(corners[index:index + 4]).rect for index in range(0, len(corners), 4)]
@@ -1016,18 +1017,21 @@ def _annotations(page):
             text = re.sub(rf"(?<={_CHINESE})\s*\n\s*(?={_CHINESE})", "", text)
             text = text.strip() or _NO_TEXT
         elif kind in ("Text", "FreeText"):
-            text = annotation.info.get("content", "")
+            text, comment = comment, ""
             place = _nearest(middles, annotation.rect.tl)
         else:
             continue
         text = " ".join(text.split())
+        # some programs put the marked text itself into the comment
+        if "".join(comment.split()) == "".join(text.split()):
+            comment = ""
         if text:
-            found.append((place, text))
-    return [text for _, text in sorted(found, key=lambda item: item[0])]
+            found.append((place, text, comment))
+    return [(text, comment) for _, text, comment in sorted(found, key=lambda item: item[0])]
 
 
-def _annotations_markdown(path):
-    """Return the marked texts and notes of one PDF as Markdown."""
+def _annotations_markdown(path, heading=None, link=None):
+    """Return the marked texts and notes of one PDF as Markdown. heading: as in pdfann2md. link: the path for its link."""
     import datetime
     import pymupdf
 
@@ -1037,13 +1041,16 @@ def _annotations_markdown(path):
         if not document.page_count:
             raise ValueError("PDF contains no pages.")
         bookmarks = {page: title for _, title, page in document.get_toc()}
-        texts = [(page.number + 1, text) for page in document for text in _annotations(page)]
+        texts = [(page.number + 1, text, comment) for page in document for text, comment in _annotations(page)]
         if not texts:
             return ""
         date = datetime.datetime.fromtimestamp(os.path.getmtime(path)).strftime("%Y-%m-%d")
-        lines = [f"### [{os.path.basename(path)}](<file://{path}>)", f"> [!QUOTE] Highlights (out of {document.page_count} pages @ {date})"]
-        for number, text in texts:
+        # a heading may take long to look up, and most PDFs have no marks
+        title = " ".join(str(heading(path) if heading else os.path.basename(path)).split())
+        lines = [f"### [{title}](<file://{link or path}>)", f"> [!QUOTE] Highlights (out of {document.page_count} pages @ {date})"]
+        for number, text, comment in texts:
             lines += [f"> {text} (p. {f'{number} {bookmarks.get(number, '')}'.strip()})", "> "]
+            lines += [f"> Note: {comment}", "> "] if comment else []
     return "\n".join(lines) + "\n"
 
 
@@ -1060,8 +1067,12 @@ def _split_section(section):
     return lines[:end], lines[end:]
 
 
-def _update_notes(notes, path, content):
-    """Put the marked texts of a PDF into the notes, at the top or in place of its older section. The same notes if nothing is new."""
+def _update_notes(notes, path, content, file=None, others=(), rename=False):
+    """Put the marked texts of a PDF into the notes, at the top or in place of its older section. The same notes if nothing is new.
+
+    path: what its heading links to. file: where the PDF is, if that is another path.
+    others: the links of other PDFs, whose sections are left alone. rename: also renew an older heading.
+    """
     def parts(file):
         return re.split(r"[\\/]", file)
 
@@ -1072,14 +1083,16 @@ def _update_notes(notes, path, content):
     links = [_linked(section) for section in sections]
     # a file with this name in another folder has its own section
     own = [index for index, link in enumerate(links)
-           if link and parts(link)[-1] == parts(path)[-1] and (link == path or not os.path.exists(link))]
+           if link and parts(link)[-1] == parts(path)[-1] and (link in (path, file) or link not in others and not os.path.exists(link))]
     kept = ""
     if own:
         index = max(own, key=lambda index: same(links[index]))
         written, added = _split_section(sections[index])
         # the first two lines have the folder and the date, which are no reason to change the notes
         if [line.rstrip() for line in written[2:]] == [line.rstrip() for line in content.splitlines()[2:]]:
-            return notes
+            if rename:
+                sections[index] = "".join(content.splitlines(keepends=True)[:1] + written[1:] + added)
+            return "".join(sections)
         kept = "".join(added).strip("\n")
         del sections[index], links[index]
     top = next((index for index, link in enumerate(links) if link), 0)
@@ -1094,20 +1107,27 @@ def _pdfann2md_command(path, out=None, overwrite=False):
 
 
 @typed
-def pdfann2md(path: PathArg, out: PathArg | None = None) -> None:
+def pdfann2md(path: PathArg, out: PathArg | None = None, *, heading: Callable | None = None, link: Callable | None = None) -> None:
     """Print the highlighted, underlined and struck-out texts and the notes in a PDF, or in all PDFs of a folder, as Markdown.
 
     out: also put them into this Markdown file, where each PDF has one section. Run it as often as you like: a section changes,
     and moves to the top, only when something was marked since then. What you write below the quote in a section stays.
     A PDF is found by its name, so one that was renamed gets a new section.
+    heading: a function that gets the path of a PDF and returns the heading of its section, instead of the name of the file.
+    link: a function that gets the path of a PDF and returns the path for the link, if the notes are read on another computer:
+        ez.pdfann2md("/mnt/sd/papers", "notes.md", link=lambda path: path.replace("/mnt/sd", "/Volumes/SD", 1))
+    With heading or link, the headings of older sections are renewed too; otherwise a heading that you changed stays.
 
     The PDFs are not changed. A mark on a picture or a scanned page has no text to copy, so only its page is given:
-    office_pdf_ocr() adds the text. A comment on a highlight is not included.
+    office_pdf_ocr() adds the text. A comment on a marked text comes below it, as "Note: ...".
     A PDF that cannot be read in a folder is reported and skipped.
     The Terminal command, pdfann2md --help, never adds to a file: it makes a new one, like the other commands.
     """
-    def process(file):
-        content = _annotations_markdown(file)
+    def target_of(file):
+        return str(link(file)) if link else file
+
+    def process(file, others=()):
+        content = _annotations_markdown(file, heading, target_of(file))
         if not content:
             return
         if out is not None and str(out).title() != "None":
@@ -1115,7 +1135,7 @@ def pdfann2md(path: PathArg, out: PathArg | None = None) -> None:
             if os.path.exists(target):
                 with open(target, encoding="utf-8") as stream:
                     older = stream.read()
-            notes = _update_notes(older, file, content)
+            notes = _update_notes(older, target_of(file), content, file, others, rename=bool(heading or link))
             if notes != older:
                 replace_file(target, lambda stream: stream.write(notes.encode("utf-8")))
         print(content)
@@ -1125,8 +1145,10 @@ def pdfann2md(path: PathArg, out: PathArg | None = None) -> None:
         process(path)
         return
     # the newest goes in last, so that it ends up at the top
-    for file in sorted(fls(folder=path, regex=r"\.pdf$"), key=lambda file: (os.path.dirname(file), os.path.getmtime(file))):
+    files = sorted(fls(folder=path, regex=r"\.pdf$"), key=lambda file: (os.path.dirname(file), os.path.getmtime(file)))
+    others = {target_of(file) for file in files}
+    for file in files:
         try:
-            process(file)
+            process(file, others)
         except (OSError, RuntimeError, ValueError) as exc:
             print(f"{file} error {exc}. Skipping...", file=sys.stderr)

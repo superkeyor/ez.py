@@ -148,6 +148,8 @@ ez.pdfann2md("paper.pdf")                             # what is highlighted, and
 - `office_pdf_unlock`, `_crop`, `_compress`, `_ocr` and `_bookmarkrm` make a new file beside the old one. `office_pdf_autoname` renames the file.
 - The converters return the text. Without `out` they also print it. An existing `out` is an error without `overwrite=True`.
 - `pdfann2md(folder, "notes.md")` keeps one section for each PDF in the notes. Run it again at any time: only sections with new marks change. The PDFs are never changed.
+  Your own notes are safe below the quote of a section, or as a comment on the marked text in the PDF; inside the quote they are overwritten.
+  `heading=` and `link=` take functions of the path of a PDF, for your own headings, and for links that work on another computer.
 - `office_pdf_ocr` adds invisible text to scanned pages, so that they can be searched and highlighted. It works only on a Mac; the new PDF works everywhere.
 
 ## Passwords, mail and cloud

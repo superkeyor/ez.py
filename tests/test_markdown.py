@@ -939,6 +939,55 @@ class PdfTests(EzTestCase):
         self.marked_pdf("papers/one/a.pdf", "gamma")
         self.assertEqual(self.notes("papers")[0], [("a.pdf", ["gamma"]), ("a.pdf", ["beta"])])
 
+    def test_pdfann2md_heading_and_link(self):
+        asked = []
+
+        def heading(path):
+            asked.append(Path(path).name)
+            return f"Paper {Path(path).parent.name} [new]"
+
+        def notes():
+            self.output(ez.pdfann2md, "papers", "notes.md", heading=heading,
+                        link=lambda path: path.replace(self.path("papers"), "/elsewhere"))
+            return Path("notes.md").read_text(encoding="utf-8")
+        self.marked_pdf("papers/one/a.pdf", "alpha")
+        self.marked_pdf("papers/nothing marked.pdf")
+        sections, text = self.notes("papers")
+        self.write("notes.md", text + "my own thought\n")
+        # an older section gets the new heading, and keeps what was written below the quote
+        text = notes()
+        self.assertEqual(text.splitlines()[0], "### [Paper one [new]](<file:///elsewhere/one/a.pdf>)")
+        self.assertTrue(text.endswith("my own thought\n"))
+        self.assertEqual(text.count("###"), 1)
+        os.utime("notes.md", (5, 5))
+        self.assertEqual(notes(), text)
+        self.assertEqual(os.path.getmtime("notes.md"), 5)
+        # a file with the same name in another folder does not take over the section, although neither link exists here
+        self.marked_pdf("papers/two/a.pdf", "beta")
+        text = notes()
+        self.assertEqual(re.findall(r"### \[Paper (\w+)", text), ["two", "one"])
+        self.assertLess(text.index("/one/a.pdf"), text.index("my own thought"))
+        self.assertEqual(notes(), text)
+        self.assertEqual(set(asked), {"a.pdf"})
+        # without them, a heading stays as it is
+        text = text.replace("Paper one [new]", "My paper")
+        self.write("notes.md", text)
+        self.output(ez.pdfann2md, "papers/one/a.pdf", "notes.md")
+        self.assertEqual(Path("notes.md").read_text(encoding="utf-8"), text)
+
+    def test_pdfann2md_comment_on_a_mark(self):
+        with pymupdf.open() as document:
+            page = document.new_page()
+            page.insert_text((72, 100), "alpha beta gamma delta")
+            for word, comment in (("alpha", "think\nof this"), ("beta", "beta "), ("gamma", ""), ("delta", "delt?!")):
+                mark = page.add_highlight_annot(page.search_for(word))
+                mark.set_info(content=comment)
+                mark.update()
+            page.add_text_annot((300, 100), "a note")
+            document.save("a.pdf")
+        lines = [line for line in self.output(ez.pdfann2md, "a.pdf").splitlines()[2:] if line.strip("> ")]
+        self.assertEqual(lines, ["> alpha (p. 1)", "> Note: think of this", "> beta (p. 1)", "> gamma (p. 1)", "> delta (p. 1)", "> Note: delt?!", "> a note (p. 1)"])
+
 
 class OfficeOcrTests(unittest.TestCase):
     def setUp(self):

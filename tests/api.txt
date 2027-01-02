@@ -134,7 +134,7 @@ parentdir(path: PathArg) -> str
 pause() -> bool
 pdf2gif(path: PathArg, out: PathArg='animation.gif', dpi: Whole=300, crop: list | tuple | None=None, duration: Real | list | tuple=300, loop: Whole=0) -> None
 pdf2md(path: PathArg, pages: str | None=None, markers: Flag=True, out: PathArg | None=None, overwrite: Flag=False) -> str
-pdfann2md(path: PathArg, out: PathArg | None=None) -> None
+pdfann2md(path: PathArg, out: PathArg | None=None, *, heading: Callable | None=None, link: Callable | None=None) -> None
 pinyinauthor(names: str) -> str
 position() -> tuple
 pprint(text: Any, color: str='green') -> None

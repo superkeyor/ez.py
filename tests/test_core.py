@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import sys
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -80,6 +81,34 @@ class SettingsTests(EzTestCase):
         self.assertEqual(os.stat("a").st_mode & 0o777, 0o754)
         _core.save_private("a", "secret")
         self.assertEqual((os.stat("a").st_mode & 0o777, Path("a").read_text()), (0o600, "secret"))
+        umask = os.umask(0o027)
+        try:
+            _core.replace_file("new", lambda stream: stream.write(b"new"))
+            _core.save_private("token", "secret")
+        finally:
+            os.umask(umask)
+        self.assertEqual((os.stat("new").st_mode & 0o777, os.stat("token").st_mode & 0o777), (0o640, 0o600))
+
+    @unittest.skipIf(WINDOWS, "Windows has no such owners")
+    def test_root_keeps_the_owner(self):
+        self.write("a", "old")
+        file, folder = os.stat("a"), os.stat(".")
+        owner = mock.Mock(st_mode=file.st_mode, st_uid=1234, st_gid=5678)
+        stat = Path.stat
+
+        def other_owner(path, **options):
+            return owner if path.name == "a" else stat(path, **options)
+        with (mock.patch.object(os, "geteuid", return_value=0), mock.patch.object(Path, "stat", other_owner),
+              mock.patch.object(os, "chown") as chown):
+            _core.replace_file("a", lambda stream: stream.write(b"new"))
+            _core.replace_file("b", lambda stream: stream.write(b"new"))
+            self.assertEqual([call.args[1:] for call in chown.call_args_list], [(1234, 5678), (folder.st_uid, folder.st_gid)])
+            chown.side_effect = PermissionError
+            _core.replace_file("c", lambda stream: stream.write(b"new"))
+        self.assertEqual([Path(name).read_text() for name in "abc"], ["new"] * 3)
+        with mock.patch.object(os, "geteuid", return_value=1000), mock.patch.object(os, "chown") as chown:
+            _core.replace_file("a", lambda stream: stream.write(b"new"))
+        chown.assert_not_called()
 
     @unittest.skipIf(WINDOWS, "Windows needs extra rights for links")
     def test_a_link_stays_a_link(self):

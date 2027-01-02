@@ -3,6 +3,7 @@
 Programs start only in run_program, so a test replaces one function. Nothing here is public.
 """
 
+import contextlib
 import functools
 import importlib.metadata
 import inspect
@@ -172,19 +173,26 @@ def save_private(path, content):
 def replace_file(path, write, mode=None):
     """Let write(stream) fill a temporary file next to path, then put it in place. A failure leaves path as it was.
 
-    mode: the file's permissions; otherwise those of the file it replaces.
+    mode: the file's permissions; otherwise those of the file it replaces, or the usual ones for a new file.
+    When root runs this, the file gets the owner of the file it replaces, or of its folder.
     """
     import tempfile
 
     path = Path(path).resolve()  # a link stays a link
-    if mode is None and path.exists():
-        mode = path.stat().st_mode & 0o777
+    older = path.stat() if path.exists() else None
+    if mode is None:
+        umask = os.umask(0)
+        os.umask(umask)
+        mode = older.st_mode & 0o777 if older else 0o666 & ~umask
     descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}-", dir=path.parent)
     try:
         with os.fdopen(descriptor, "wb") as stream:
             write(stream)
-        if mode is not None:
-            os.chmod(temporary, mode)
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            owner = older or path.parent.stat()
+            with contextlib.suppress(OSError):  # some network drives allow no other owner
+                os.chown(temporary, owner.st_uid, owner.st_gid)
+        os.chmod(temporary, mode)
         os.replace(temporary, path)
     except BaseException:
         os.unlink(temporary)

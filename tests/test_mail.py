@@ -42,12 +42,12 @@ class SendTests(EzTestCase):
         self.server.quit.assert_called_once()
 
     def test_the_name_of_the_sender(self):
-        self.patch_environment(EMAIL="me@example.test", PASSWORD="not-real", NAME="this computer")
-        for values, box, name in (({}, {}, ""), ({"NAME": "Ann, the é"}, {}, "Ann, the é"),
-                                  ({"NAME": "Ann"}, {"email": "you@example.test", "password": "pw"}, ""),
-                                  ({"NAME": "Ann"}, {"name": "Bo, 中"}, "Bo, 中"), ({"NAME": "Ann"}, {"name": ""}, ""),
+        login = {"GMAIL_EMAIL": "me@example.test", "GMAIL_PASSWORD": "not-real"}
+        for values, box, name in (({}, {}, ""), ({"GMAIL_NAME": "Ann, the é"}, {}, "Ann, the é"),
+                                  ({"GMAIL_NAME": "Ann"}, {"email": "you@example.test", "password": "pw"}, ""),
+                                  ({"GMAIL_NAME": "Ann"}, {"name": "Bo, 中"}, "Bo, 中"), ({"GMAIL_NAME": "Ann"}, {"name": ""}, ""),
                                   ({}, {"email": "you@example.test", "password": "pw", "name": "Bo"}, "Bo")):
-            self.patch(ez.secrets, "_vault", lambda file, values=values: (values, None))
+            self.patch(ez.secrets, "_vault", lambda file, values=values: ({**login, **values}, ""))
             with self.subTest(values=values, box=box):
                 ez.Mail(**box).send("a@example.test", "Hi", "x")
                 sender = self.server.send_message.call_args.args[0]["From"].addresses
@@ -76,29 +76,59 @@ class SendTests(EzTestCase):
         self.assertIn("broken &lt;step&gt;", mail.get_body(("html",)).get_content())
         self.assertTrue(mail["Subject"].endswith("Error!"))
 
+    def vault(self, **files):
+        self.patch(ez.secrets, "_vault", lambda file: (files.get(file, {}), ""))
+
     def test_accounts(self):
-        self.patch(ez.mail, "ep", lambda name: f"{name}@ez.test")
-        for box in (ez.Mail(), ez.Mail("yahoo"), ez.Mail("yahoo", email="other@example.test", password="pw"),
-                    ez.Mail(smtp="smtp.example.test", email="me@example.test", password="pw")):
+        self.vault(ez={"GMAIL_EMAIL": "g@example.test", "GMAIL_PASSWORD": "gp", "YMAIL_EMAIL": "y@example.test", "YMAIL_PASSWORD": "yp",
+                       "WORK_EMAIL": "w@Gmail.com", "WORK_PASSWORD": "wp", "ODD_EMAIL": "o@example.test", "ODD_PASSWORD": "op"})
+        for box in (ez.Mail(), ez.Mail("yahoo"), ez.Mail("ymail"), ez.Mail("work"), ez.Mail("yahoo", email="other@example.test", password="pw"),
+                    ez.Mail(email="you@yahoo.com", password="pw"), ez.Mail(smtp="smtp.example.test", email="me@gmail.com", password="pw")):
             box.send("a@example.test", "Hi", "x")
         self.assertEqual([call.args for call in self.smtp.call_args_list],
-                         [("smtp.gmail.com", "EMAIL@ez.test", "PASSWORD@ez.test"), ("smtp.mail.yahoo.com", "YEMAIL@ez.test", "YPASSWORD@ez.test"),
-                          ("smtp.mail.yahoo.com", "other@example.test", "pw"), ("smtp.example.test", "me@example.test", "pw")])
+                         [("smtp.gmail.com", "g@example.test", "gp"), ("smtp.mail.yahoo.com", "y@example.test", "yp"),
+                          ("smtp.mail.yahoo.com", "y@example.test", "yp"), ("smtp.gmail.com", "w@Gmail.com", "wp"),
+                          ("smtp.mail.yahoo.com", "other@example.test", "pw"), ("smtp.mail.yahoo.com", "you@yahoo.com", "pw"),
+                          ("smtp.example.test", "me@gmail.com", "pw")])
+        with self.assertRaisesRegex(ValueError, "does not know the servers for o@example.test"):
+            ez.Mail("odd")
 
-    def test_the_login_is_in_ez_env_or_in_the_providers_own_file(self):
-        own = {"gmail": {"EMAIL": "g", "PASSWORD": "gp", "NAME": "G"}, "ymail": {"EMAIL": "y", "PASSWORD": "yp"}}
-        both = {"EMAIL": "e", "PASSWORD": "ep", "NAME": "E", "YEMAIL": "ye", "YPASSWORD": "yep"}
-        for main, expected in ((both, [("e", "ep", "E"), ("ye", "yep", "E")]), ({}, [("g", "gp", "G"), ("y", "yp", "")]),
-                               ({"EMAIL": "e", "YPASSWORD": "yep", "NAME": "E"}, [("g", "gp", "G"), ("y", "yp", "")])):  # half a login is none
-            self.patch(ez.secrets, "_vault", lambda file, main=main: ({"ez": main, **own}[file], ""))
-            with self.subTest(main=sorted(main)):
-                self.assertEqual([(box.email, box._password, box._name) for box in (ez.Mail(), ez.Mail("yahoo"))], expected)
+    def test_where_the_login_is(self):
+        def login(start, who):
+            return {start + "EMAIL": f"{who}@gmail.com", start + "PASSWORD": "pw", start + "NAME": who}
+        for account, files, environment, who in (
+                ("gmail", {"ez": {**login("GMAIL_", "long"), **login("", "short")}, "gmail": login("", "own")}, {}, "long"),
+                ("gmail", {"ez": login("", "short"), "gmail": login("", "own")}, {}, "short"),
+                ("gmail", {"gmail": login("", "own")}, login("GMAIL_", "env"), "own"),
+                ("gmail", {"gmail": login("GMAIL_", "own")}, {}, "own"),
+                ("gmail", {"ez": {"GMAIL_EMAIL": "x", "PASSWORD": "x", "GMAIL_NAME": "x"}, "gmail": login("", "own")}, {}, "own"),  # half a login is none
+                ("work", {"ez": login("", "short"), "work": login("", "own")}, login("", "env"), "own"),
+                ("gmail", {}, login("GMAIL_", "env"), "env")):
+            with self.subTest(account=account, files=files, environment=environment):
+                self.patch_environment(**environment)
+                self.vault(**files)
+                box = ez.Mail(account)
+                self.assertEqual((box.email, box._name), (f"{who}@gmail.com", who))
+                for name in environment:
+                    os.environ.pop(name)
+        self.patch_environment(**login("", "env"))
+        self.vault(ez=login("", "short"))
+        with self.assertRaisesRegex(KeyError, "No mail login for work: WORK_EMAIL and WORK_PASSWORD"):  # never another account's
+            ez.Mail("work")
+        yahoo = {"EMAIL": "me@Yahoo.com", "PASSWORD": "pw", "NAME": "Y"}
+        self.vault(ez=yahoo, gmail=login("", "own"))  # the address tells whose the short names are
+        self.assertEqual([(box.email, box._name, box.smtp) for box in (ez.Mail("yahoo"), ez.Mail())],
+                         [("me@Yahoo.com", "Y", "smtp.mail.yahoo.com"), ("own@gmail.com", "own", "smtp.gmail.com")])
+        self.vault(ez={"EMAIL": "me@example.test", "PASSWORD": "pw"})  # an own domain at Google
+        self.assertEqual((ez.Mail().email, ez.Mail().smtp), ("me@example.test", "smtp.gmail.com"))
+        self.vault()
+        self.assertEqual((ez.Mail().email, ez.Mail()._name), ("env@gmail.com", ""))  # NAME of a computer is not a sender
 
     def test_mistakes(self):
         account = {"email": "me@example.test", "password": "not-real"}
         self.assertNotIn("not-real", repr(ez.Mail(**account)))
         for action, message in ((lambda: ez.Mail(imap="x", **account).send("a@example.test", "x", "x"), "smtp"), (ez.Mail(smtp="x", **account).get, "imap"),
-                                (lambda: ez.Mail("me@example.test"), "gmail and yahoo, not"), (lambda: ez.Mail(email="me@example.test"), "both"),
+                                (lambda: ez.Mail("me@example.test"), "not a name for an account"), (lambda: ez.Mail(email="me@example.test"), "both"),
                                 (lambda: ez.Mail(smtp="x"), "also needs email"),
                                 (lambda: self.sent("", "x", "x"), "needs an address")):
             with self.assertRaisesRegex(ValueError, message):

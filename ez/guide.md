@@ -155,7 +155,7 @@ ez.pdfann2md("paper.pdf")                             # what is highlighted, and
 `ez.ep("NAME")` returns a secret from the vault of the tool `ep` (its file ez.env), in a Docker container from the mounted file /run/secrets/ez.env, or else from the environment. Never print it.
 
 ```python notest
-box = ez.Mail()                                       # Gmail; ez.Mail("yahoo") for Yahoo
+box = ez.Mail()                                       # Gmail; ez.Mail("ymail") for Yahoo
 box.send("a@example.com", "Subject", "Text or <b>HTML</b>", attachments=["a.pdf"])
 box.send("a@example.com", "Report", text=output)      # text is shown exactly as it is
 for mail in box.get(days=7, sender="boss@example.com"):
@@ -178,7 +178,7 @@ ez.DBox().download("/folder/data.json")
 ```
 
 - `Mail.get` reads only unread mails, marks them as read, and saves attachments in the current folder. `mark_seen=False` and `attachments=False` change this.
-- The names in ep: all in ez.env: `GOOGLE_KEY DROPBOX_ACCESS_TOKEN`; for `Mail`, `EMAIL PASSWORD` (Gmail), `YEMAIL YPASSWORD` (Yahoo), and `NAME`, the sender's name, if wanted. A mail login that is not there is read from gmail.env or ymail.env, as `EMAIL PASSWORD NAME`.
+- The names in ep: all in ez.env: `GOOGLE_KEY DROPBOX_ACCESS_TOKEN`; for `Mail()`, `GMAIL_EMAIL GMAIL_PASSWORD` and, if wanted, the sender's `GMAIL_NAME`; for `Mail("ymail")`, `YMAIL_...`; for another account, `Mail("work")`, `WORK_...`. A login that is not there is read from the account's own file, such as gmail.env. Short names, `EMAIL PASSWORD NAME`, also work in that file, and in ez.env for Gmail or Yahoo, whichever the address is at.
 - Each use of a `GSheet` asks Google, at most 60 times a minute. Keep a result that you need again: `rows = jan.values`.
 - Google opens the browser for the first sign-in, one for Drive, Sheets and Calendar. The token is kept in ep, as `GOOGLE_REFRESH_TOKEN` in ez.env, or without a vault in `~/.config/ez`.
 

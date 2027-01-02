@@ -8,23 +8,30 @@ import sys
 
 from ._core import Flag, PathArg, Whole, absolute, as_list, run_program, typed
 from . import secrets
-from .secrets import ep
 from .shell import which
 
-_PROVIDERS = {  # server to send, server to read, what its names in ez.env start with, its own vault file
-    "gmail": ("smtp.gmail.com", "imap.gmail.com", "", "gmail"),
-    "yahoo": ("smtp.mail.yahoo.com", "imap.mail.yahoo.com", "Y", "ymail"),
-}
+_SERVERS = {"gmail": ("smtp.gmail.com", "imap.gmail.com"), "ymail": ("smtp.mail.yahoo.com", "imap.mail.yahoo.com")}  # to send, to read
+_DOMAINS = {"gmail.com": "gmail", "googlemail.com": "gmail", "yahoo.com": "ymail", "ymail.com": "ymail"}
 
 
-def _login(start, own):
-    """Return (email, password, the sender's name or ""), all from one vault file: ez.env, or else the provider's own."""
-    for file, first in (("ez", start), (own, "")):
-        values = secrets._vault(file)[0]
-        if values.get(first + "EMAIL") and values.get(first + "PASSWORD"):
-            return values[first + "EMAIL"], values[first + "PASSWORD"], values.get("NAME", "")
-    # From the environment, or a KeyError. NAME is only read from the vault: in the environment it can be anything.
-    return ep(start + "EMAIL"), ep(start + "PASSWORD"), secrets._vault("ez")[0].get("NAME", "")
+def _account_of(email, otherwise):
+    """Return "gmail" or "ymail" for an address there, and otherwise for any other address."""
+    return _DOMAINS.get(email.rpartition("@")[2].lower(), otherwise)
+
+
+def _login(account):
+    """Return (email, password, the sender's name or ""), all from one place, so that two accounts are never mixed."""
+    long = account.upper() + "_"
+    for values, own in ((secrets._vault("ez")[0], False), (secrets._vault(account)[0], True), (os.environ, False)):
+        for start in (long, ""):
+            email, password = values.get(start + "EMAIL"), values.get(start + "PASSWORD")
+            # Outside the account's own file, only the address tells whose the short names are
+            if email and password and (start or own or _account_of(email, "gmail") == account):
+                # NAME in the environment can be anything
+                return email, password, "" if values is os.environ and not start else values.get(start + "NAME", "")
+    problem = secrets._vault("ez")[1]
+    raise KeyError(f"No mail login for {account}: {long}EMAIL and {long}PASSWORD are not in the ep vault file ez"
+                   + (f" ({problem})" if problem else "") + f", nor in {account}, nor in the environment")
 
 
 def _smtp(host, email, password):
@@ -118,30 +125,37 @@ class Mail:
     """A mailbox: Gmail, Yahoo, or any other.
 
     Mail().send("you@example.com", "Hello", "Text or <b>HTML</b>")   with Gmail
-    for mail in Mail("yahoo").get(days=7): print(mail["subject"])
+    for mail in Mail("ymail").get(days=7): print(mail["subject"])
+    Mail("service")   another account, with SERVICE_EMAIL and SERVICE_PASSWORD in ez.env
     Mail(smtp="smtp.example.com", imap="imap.example.com", email="me@example.com", password=password)   any other provider
 
-    provider: "gmail" or "yahoo". Its login, with an app password, is in the ep vault file ez.env: EMAIL and PASSWORD for Gmail,
-        YEMAIL and YPASSWORD for Yahoo. If it is not there: EMAIL and PASSWORD in gmail.env or ymail.env.
+    account: "gmail", "ymail" (or "yahoo"), or a name of your own. Its login, with an app password, is in the ep vault file ez.env,
+        for Gmail as GMAIL_EMAIL, GMAIL_PASSWORD and GMAIL_NAME. If it is not there, it is in the account's own file, gmail.env.
+        The short names EMAIL, PASSWORD and NAME also work: in the account's own file, and in ez.env for Gmail or Yahoo,
+        whichever the address is at. An address elsewhere, such as your own domain, counts as Gmail.
     email, password: another account, always both.
-    name: the sender's name that your mails show, such as "Ann Lee". Otherwise it is NAME in the same vault file, if it is there;
-        with another account, or without NAME, mails show only the address. name="" also shows only the address.
+    name: the sender's name that your mails show, such as "Ann Lee". Otherwise it is GMAIL_NAME, if it is there;
+        with email and password, or without GMAIL_NAME, mails show only the address. name="" also shows only the address.
+    smtp, imap: the servers. They are known for addresses at Gmail and Yahoo, and for the accounts "gmail" and "ymail".
     """
 
-    def __init__(self, provider: str = "gmail", *, email: str | None = None, password: str | None = None, name: str | None = None,
+    def __init__(self, account: str = "gmail", *, email: str | None = None, password: str | None = None, name: str | None = None,
                  smtp: str | None = None, imap: str | None = None):
+        account = {"yahoo": "ymail"}.get(account.lower(), account.lower())
+        if not re.fullmatch(r"[a-z_][a-z0-9_]*", account):
+            raise ValueError(f"{account!r} is not a name for an account, such as gmail or ymail. For an address, give email and password.")
         if (email is None) != (password is None):
             raise ValueError("Give Mail both email and password, or neither.")
-        if smtp or imap:
-            if email is None:
-                raise ValueError("With smtp or imap, Mail also needs email and password.")
-        elif provider in _PROVIDERS:
-            smtp, imap, start, own = _PROVIDERS[provider]
-        else:
-            raise ValueError(f"Mail knows {' and '.join(_PROVIDERS)}, not {provider!r}. For another provider, give smtp, imap, email and password.")
         found = ""
         if email is None or password is None:
-            email, password, found = _login(start, own)
+            if smtp or imap:
+                raise ValueError("With smtp or imap, Mail also needs email and password.")
+            email, password, found = _login(account)
+        if not (smtp or imap):
+            known = _account_of(email, account)
+            if known not in _SERVERS:
+                raise ValueError(f"Mail does not know the servers for {email}. Give smtp, imap, email and password.")
+            smtp, imap = _SERVERS[known]
         self.email: str = email
         self._password: str = password
         self._name: str = found if name is None else name

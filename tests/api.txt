@@ -100,7 +100,7 @@ logon(path: PathArg='log.txt', mode: str='a', timestamp: Flag=True) -> None
 ls(pattern: PathArg='*', folder: PathArg='.', *, regex: str | None=None, full: Flag=True, hidden: Flag=False, sort: Flag=True, case: Flag=True) -> list
 lsd(pattern: PathArg='*', folder: PathArg='.', *, regex: str | None=None, full: Flag=False, hidden: Flag=False, sort: Flag=True, case: Flag=True) -> list
 class Mail
-    __init__(self, provider: str='gmail', *, email: str | None=None, password: str | None=None, name: str | None=None, smtp: str | None=None, imap: str | None=None)
+    __init__(self, account: str='gmail', *, email: str | None=None, password: str | None=None, name: str | None=None, smtp: str | None=None, imap: str | None=None)
     send(self, to: str | list | tuple, subject: str | None=None, body: str | None=None, text: str | None=None, attachments: PathArg | list | tuple | None=None, bcc: str | list | tuple | None=None, cc: str | list | tuple | None=None) -> None
     get(self, unread: Flag=True, attachments: Flag=True, days: Whole | None=None, sender: str | None=None, subject: str | None=None, folder: str='INBOX', mark_seen: Flag=True) -> list
 menubar(msg: Any) -> None

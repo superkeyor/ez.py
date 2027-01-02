@@ -948,7 +948,7 @@ class PdfTests(EzTestCase):
 
         def notes():
             self.output(ez.pdfann2md, "papers", "notes.md", heading=heading,
-                        link=lambda path: path.replace(self.path("papers"), "/elsewhere"))
+                        link=lambda path: path.replace(self.path("papers"), "/elsewhere").replace("\\", "/"))
             return Path("notes.md").read_text(encoding="utf-8")
         self.marked_pdf("papers/one/a.pdf", "alpha")
         self.marked_pdf("papers/nothing marked.pdf")

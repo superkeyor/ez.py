@@ -1,6 +1,7 @@
 """Google Drive, Sheets and Calendar, with Google's own client.
 
-One sign-in in the browser is for all three. Its token is kept in ~/.config/ez. The key of the program is GOOGLE_KEY in ep.
+One sign-in in the browser is for all three. It is kept in ep, as GOOGLE_REFRESH_TOKEN, or without ep in ~/.config/ez.
+The key of the program is GOOGLE_KEY in ep.
 """
 
 import copy
@@ -9,10 +10,11 @@ import json
 import os
 import re
 import time
+import webbrowser
 from typing import Any
 
-from ._core import absolute, config_dir, replace_file, save_private
-from .secrets import ep
+from ._core import MAC, WINDOWS, absolute, config_dir, replace_file, save_private
+from .secrets import _save_secret, ep
 from .values import isempty
 
 
@@ -20,6 +22,10 @@ from .values import isempty
 
 # Sheets has no scope of its own here: the one for Drive includes it.
 _SCOPES = ["https://www.googleapis.com/auth/drive", "https://www.googleapis.com/auth/calendar"]
+
+
+# What lasts of a sign-in. With GOOGLE_KEY, which is in ez.env too, it opens everything in Drive and Calendar.
+_TOKEN = "GOOGLE_REFRESH_TOKEN"
 
 
 def _client_settings():
@@ -43,12 +49,47 @@ def _callback(client):
                      "Add it to the client in the Google Cloud Console, and to redirect_uris in the vault.")
 
 
-def _sign_in():
-    """Return credentials for Google: from the saved token, renewed if needed, or from a sign-in in the browser."""
+def _browser_here():
+    """Return whether a browser that opens now can be seen by the person who runs this."""
+    if MAC or WINDOWS:
+        return "SSH_CONNECTION" not in os.environ  # over ssh it would open on the other computer's screen
+    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
+def _from_vault():
+    """Return credentials for Google from the token in ep, or None if there is none."""
+    from google.auth.exceptions import RefreshError
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
 
-    path = config_dir() / "google_token.json"
+    try:
+        token = ep(_TOKEN)
+    except KeyError:
+        return None
+    client = _client_settings()
+    settings = client.get("installed", client.get("web"))
+    credentials = Credentials(None, refresh_token=token, scopes=_SCOPES, **{key: settings[key] for key in ("client_id", "client_secret", "token_uri")})
+    try:
+        credentials.refresh(Request())
+    except RefreshError as exc:
+        if exc.retryable:
+            raise
+        raise ValueError(f"Google does not accept {_TOKEN}, which ep has in ez.env. "
+                         "Remove that line (ep edit ez) to sign in again.") from None
+    if credentials.refresh_token != token:
+        _save_secret(_TOKEN, credentials.refresh_token)
+    return credentials
+
+
+def _sign_in():
+    """Return credentials for Google: from the token in ep or in the settings folder, or from a sign-in in the browser."""
+    from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials
+
+    credentials = _from_vault()
+    if credentials:
+        return credentials
+    path = (config_dir() / "google_token.json").resolve()  # a link to a shared token: the messages name the token itself
     if path.exists():
         try:
             credentials = Credentials.from_authorized_user_info(json.loads(path.read_text(encoding="utf-8")))
@@ -65,10 +106,24 @@ def _sign_in():
         if credentials.refresh_token == lasting:
             return credentials  # not saved: only the part that lasts an hour is new, and computers can share this file
     else:
-        from google_auth_oauthlib.flow import InstalledAppFlow
+        no_browser = "Not signed in to Google, and no browser can be used here."
+        advice = ("Run this on the computer's own desktop, or sign in on another computer "
+                  f"and copy its ~/.config/ez/google_token.json to {path}. "
+                  "With ep, give this computer the vault file ez.env instead.")
+        if not _browser_here():
+            raise RuntimeError(f"{no_browser} {advice}")
+        from google_auth_oauthlib.flow import InstalledAppFlow, WSGITimeoutError
         client = _client_settings()
         flow = InstalledAppFlow.from_client_config(client, _SCOPES)
-        credentials = flow.run_local_server(**_callback(client), access_type="offline", prompt="consent")
+        try:
+            # The limit is for a script that runs where nobody is, such as a scheduled one on a Mac.
+            credentials = flow.run_local_server(**_callback(client), timeout_seconds=300, access_type="offline", prompt="consent")
+        except WSGITimeoutError:
+            raise RuntimeError(f"Nobody signed in to Google within 5 minutes. {advice}") from None
+        except webbrowser.Error:
+            raise RuntimeError(f"{no_browser} {advice}") from None
+        if credentials.refresh_token and _save_secret(_TOKEN, credentials.refresh_token):
+            return credentials
     save_private(path, credentials.to_json())
     return credentials
 

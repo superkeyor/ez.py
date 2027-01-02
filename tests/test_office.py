@@ -2,7 +2,9 @@
 
 import os
 from pathlib import Path
+import sys
 import unittest
+from unittest.mock import patch
 import zipfile
 
 import docx
@@ -15,6 +17,7 @@ from pptx.util import Inches
 import pymupdf
 
 from support import EzTestCase, ez
+import ez.markdown
 import ez.office
 
 
@@ -229,6 +232,65 @@ class PdfTests(EzTestCase):
     def test_bookmarkrm(self):
         ez.office_pdf_bookmarkrm(self.pdf("a.pdf", "one", toc=[[1, "Start", 1]]))
         self.assertEqual((self.read("notoc_a.pdf"), self.read("a.pdf")[1]), ((["one"], []), [[1, "Start", 1]]))
+
+    def scan(self, name, rotation=0, mark=False):
+        """Make a PDF with a page that has text, a scanned page, and an empty page."""
+        with pymupdf.open() as document:
+            document.new_page(width=300, height=300).insert_text((72, 100), "a page with enough real text")
+            page = document.new_page(width=300, height=400)
+            picture = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 30, 40), False)
+            picture.clear_with(230)
+            page.insert_image(page.rect, pixmap=picture)
+            page.insert_text((280, 390), "7")
+            page.set_rotation(rotation)
+            if mark:  # around the line that is recognized
+                page.add_highlight_annot(pymupdf.Rect(page.rect.width * 0.2, page.rect.height * 0.1, page.rect.width * 0.8, page.rect.height * 0.15) * page.derotation_matrix)
+            document.new_page()
+            document.save(self.path(name))
+        return self.path(name)
+
+    def test_ocr(self):
+        asked = []
+
+        def recognize(picture, mode="accurate", language="english"):
+            asked.append(language)
+            return [("刻意练习 deliberate practice", (0.2, 0.85, 0.6, 0.05))], None
+
+        self.patch(ez.markdown, "_recognize", recognize)
+        self.patch(ez.markdown, "_require_vision")
+        for rotation in (0, 90, 270):
+            with self.subTest(rotation=rotation):
+                path = self.scan("a.pdf", rotation, mark=True)
+                before = Path(path).read_bytes()
+                self.assertIn("a.pdf: recognized 1 of 3 pages", self.output(ez.office_pdf_ocr, path, "chinese"))
+                self.assertEqual(Path(path).read_bytes(), before)
+                self.assertEqual(os.stat("a_ocr.pdf").st_mode, os.stat(path).st_mode)
+                with pymupdf.open("a_ocr.pdf") as document, pymupdf.open(path) as old:
+                    page = document[1]
+                    self.assertEqual(document[0].get_text(), old[0].get_text())
+                    self.assertIn("刻意练习 deliberate practice", page.get_text())
+                    # as seen on the page, the text is where it was found, and invisible
+                    words = pymupdf.Rect(page.search_for("deliberate")[0]) * page.rotation_matrix
+                    self.assertIn(words, pymupdf.Rect(0.18 * page.rect.width, 0.08 * page.rect.height, 0.82 * page.rect.width, 0.17 * page.rect.height))
+                    self.assertEqual(page.get_pixmap().samples, old[1].get_pixmap().samples)
+                self.assertIn("刻意练习 deliberate practice (p. 2)", self.output(ez.pdfann2md, "a_ocr.pdf"))
+        self.assertEqual(asked, ["chinese"] * 3)
+        # it has text now, and a normal PDF has it already
+        for path in ("a_ocr.pdf", self.pdf("b.pdf", "a page with enough real text")):
+            self.assertIn("recognized 0 of", self.output(ez.office_pdf_ocr, path))
+            self.assertFalse(os.path.exists(path.replace(".pdf", "_ocr.pdf")))
+
+    def test_ocr_errors(self):
+        path = self.scan("a.pdf")
+        with self.assertRaisesRegex(ValueError, "english"):
+            ez.office_pdf_ocr(path, language="zh")
+        with patch.object(sys, "platform", "linux"), self.assertRaisesRegex(OSError, "only on macOS"):
+            ez.office_pdf_ocr(path)
+        self.patch(ez.markdown, "_require_vision")
+        self.patch(ez.markdown, "_recognize", lambda *args, **options: ([], "no memory"))
+        with self.assertRaisesRegex(OSError, "page 2: no memory"):
+            ez.office_pdf_ocr(path)
+        self.assertFalse(os.path.exists("a_ocr.pdf"))
 
     def test_compress(self):
         ez.office_pdf_compress([self.pdf("a.pdf", "one"), self.pdf("b.pdf", "two")])

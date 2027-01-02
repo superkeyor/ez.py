@@ -161,7 +161,7 @@ class PublisherTests(unittest.TestCase):
         self.environment = {
             **os.environ,
             "HOME": str(self.home),
-            "PATH": f"{self.bin}:{os.environ['PATH']}",
+            "PATH": f"{self.bin}:/usr/bin:/bin",     # not the real ep
             "EZ_FAKE_BIN": str(self.bin),
             "EZ_COMMAND_LOG": str(self.log),
         }
@@ -226,6 +226,36 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.project_version(), "99.0.0")
         self.assertEqual(next(item["args"] for item in self.commands() if item["stage"] == "git-commit"), ["commit", "-m", "99.0.0"])
+
+    def fake_ep(self, body):
+        """Put a program named ep on the path."""
+        command = self.bin / "ep"
+        command.write_text(f'#!/bin/bash\necho "$*" >> "{self.root.parent}/ep.log"\n{body}\n')
+        command.chmod(0o755)
+
+    def test_the_token_comes_from_ep(self):
+        (self.home / ".pypirc").unlink()
+        self.fake_ep('shift 3; UV_PUBLISH_TOKEN=do-not-print exec "$@"')
+        for entry in ("publish.sh", "Publish.app/Contents/Resources/script"):
+            with self.subTest(entry=entry):
+                self.log.unlink(missing_ok=True)
+                result = self.invoke(entry)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                having = [item["stage"] for item in self.commands() if item["has_token"]]
+                self.assertEqual(having, ["run", "publish"])
+        self.assertTrue((self.root.parent / "ep.log").read_text().startswith("run pypi -- uv run "))
+
+    def test_without_the_token_in_ep_nothing_changes(self):
+        self.fake_ep("exit 1")
+        self.assertNotEqual(self.invoke().returncode, 0)
+        self.assertEqual((self.commands(), self.project_version()), ([], self.original_version))
+
+    def test_a_token_in_the_environment_needs_no_ep(self):
+        self.fake_ep("exit 1")
+        self.environment["UV_PUBLISH_TOKEN"] = "do-not-print"
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.root.parent / "ep.log").exists())
 
     def test_an_older_version_changes_nothing(self):
         result = self.invoke(args=["1.0.0"])

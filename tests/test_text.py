@@ -9,10 +9,14 @@ from support import EzTestCase, ez
 class TextTests(EzTestCase):
     def test_trim(self):
         self.assertEqual(ez.trim("  Hi    there \n"), "Hi there")
-        self.assertEqual(ez.trim("  a  b  ", 1), "a  b  ")
-        self.assertEqual(ez.trim("  a  b  ", 2), "  a  b")
-        self.assertEqual(ez.trim("  a  b  ", 3), "a  b")
-        self.assertEqual(ez.trim("xxaxx", 3, "x"), "a")
+        self.assertEqual(ez.trim("  a  b  ", "left"), "a  b  ")
+        self.assertEqual(ez.trim("  a  b  ", "right"), "  a  b")
+        self.assertEqual(ez.trim("  a  b  ", "both"), "a  b")
+        self.assertEqual(ez.trim("xxaxx", "both", "x"), "a")
+        with self.assertRaisesRegex(ValueError, "'left', 'right'"):
+            ez.trim("a", "middle")
+        with self.assertRaises(TypeError):
+            ez.trim("a", 3)
 
     def test_hanzifreq(self):
         path = self.write("a.txt", "你好,你们好 abc\n你")

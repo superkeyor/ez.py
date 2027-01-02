@@ -55,8 +55,6 @@ getclip() -> str
 getkmvar(var: str) -> str | None
 getos() -> str
 getpassword(account: str) -> str | None
-gmail(to: str | list | tuple, subject: str | None=None, body: str | None=None, text: str | None=None, attachments: PathArg | list | tuple | None=None, bcc: str | list | tuple | None=None, cc: str | list | tuple | None=None, email: str | None=None, password: str | None=None) -> None
-gmailget(email: str | None=None, password: str | None=None, unread: Flag=True, attachments: Flag=True, days: Whole | None=None, sender: str | None=None, subject: str | None=None, folder: str='INBOX', mark_seen: Flag=True) -> list
 class GSheet
     __init__(self, url: str, sheet: str | int | None=None)
     sheet(self, sheet: str | int) -> GSheet
@@ -102,8 +100,8 @@ logon(path: PathArg='log.txt', mode: str='a', timestamp: Flag=True) -> None
 ls(pattern: PathArg='*', folder: PathArg='.', *, regex: str | None=None, full: Flag=True, hidden: Flag=False, sort: Flag=True, case: Flag=True) -> list
 lsd(pattern: PathArg='*', folder: PathArg='.', *, regex: str | None=None, full: Flag=False, hidden: Flag=False, sort: Flag=True, case: Flag=True) -> list
 class Mail
-    __init__(self, email: str, password: str, smtp: str | None=None, imap: str | None=None)
-    send(self, to: Any, subject: str | None=None, body: str | None=None, text: str | None=None, attachments: Any=None, bcc: Any=None, cc: Any=None) -> None
+    __init__(self, provider: str='gmail', *, email: str | None=None, password: str | None=None, name: str | None=None, smtp: str | None=None, imap: str | None=None)
+    send(self, to: str | list | tuple, subject: str | None=None, body: str | None=None, text: str | None=None, attachments: PathArg | list | tuple | None=None, bcc: str | list | tuple | None=None, cc: str | list | tuple | None=None) -> None
     get(self, unread: Flag=True, attachments: Flag=True, days: Whole | None=None, sender: str | None=None, subject: str | None=None, folder: str='INBOX', mark_seen: Flag=True) -> list
 menubar(msg: Any) -> None
 mergep(folder: PathArg, pattern: str, filename: str, infer_date_from_filename: Flag=False, ignore_index: Flag=False) -> list
@@ -119,6 +117,7 @@ class Moment
     parse(cls, value, format: str | None=None, tz: str | None=None, unit: str='s') -> Moment
 msgbox(msg: Any) -> None
 mv(src: Paths, dest: Paths, debug: Flag=False) -> None
+notify(title: str, body: str | None=None, *, via: str='push', app: str | None=None, url: str | None=None) -> None
 num(x: Any, force: Flag=True) -> Any
 office_pdf_autoname(path: Paths) -> None
 office_pdf_bookmarkrm(path: Paths) -> None
@@ -126,6 +125,7 @@ office_pdf_compress(path: Paths) -> None
 office_pdf_crop(path: Paths, options: str='') -> None
 office_pdf_from(path: Paths, out: PathArg | None=None) -> None
 office_pdf_merge(path: Paths, order: str | list | tuple | None=None, out: PathArg | None=None, compress: Flag=True) -> None
+office_pdf_ocr(path: Paths, language: str='both') -> None
 office_pdf_unlock(path: Paths) -> None
 office_replace(path: PathArg, changes: dict, out: PathArg | None=None) -> None
 office_replace_font(path: PathArg, changes: dict, out: PathArg | None=None) -> None
@@ -134,7 +134,7 @@ parentdir(path: PathArg) -> str
 pause() -> bool
 pdf2gif(path: PathArg, out: PathArg='animation.gif', dpi: Whole=300, crop: list | tuple | None=None, duration: Real | list | tuple=300, loop: Whole=0) -> None
 pdf2md(path: PathArg, pages: str | None=None, markers: Flag=True, out: PathArg | None=None, overwrite: Flag=False) -> str
-pdfann2md(path: PathArg, out: PathArg | None=None, mode: Whole=2, update_metadata: Flag=True) -> None
+pdfann2md(path: PathArg, out: PathArg | None=None) -> None
 pinyinauthor(names: str) -> str
 position() -> tuple
 pprint(text: Any, color: str='green') -> None
@@ -177,7 +177,7 @@ splitext = os.path.splitext
 splitpath(path: PathArg | list | tuple) -> list
 trash(path: Paths) -> None
 tree(path: PathArg='.', sum: Flag=True, save: PathArg | None=None, sort: Flag=True, case: Flag=True) -> None
-trim(x: str, how: Whole=4, chars: str | None=None) -> str
+trim(x: str, how: str='all', chars: str | None=None) -> str
 union(items1: Any, items2: Any) -> list
 unique(items: Any) -> list
 ver(package: str='python') -> None
@@ -196,5 +196,3 @@ writexlist = savexlist
 xlcolconv(col: Whole | str) -> str | int
 xlsx2md(path: PathArg, sheets: list | tuple | None=None, formulas: Flag=False, headers: Flag=True, out: PathArg | None=None, overwrite: Flag=False, ocr: Flag=False, ocr_mode: str='accurate', ocr_language: str='english', ocr_failed_dir: PathArg | None=None) -> str
 xp = cleanpath
-ymail(to: str | list | tuple, subject: str | None=None, body: str | None=None, text: str | None=None, attachments: PathArg | list | tuple | None=None, bcc: str | list | tuple | None=None, cc: str | list | tuple | None=None, email: str | None=None, password: str | None=None) -> None
-ymailget(email: str | None=None, password: str | None=None, unread: Flag=True, attachments: Flag=True, days: Whole | None=None, sender: str | None=None, subject: str | None=None, folder: str='INBOX', mark_seen: Flag=True) -> list

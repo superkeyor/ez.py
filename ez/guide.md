@@ -139,24 +139,28 @@ ez.office_replace("letter.docx", {"NAME": "Ann"}, "ann.docx")   # without a thir
 ```python notest
 ez.office_pdf_from("ann.docx")                        # ann.pdf, by Microsoft Office (Mac, with the tool vba) or LibreOffice
 ez.office_pdf_merge(["a.pdf", "b.pdf"], out="all.pdf")
+ez.office_pdf_ocr("scan.pdf")                          # scan_ocr.pdf, with text that can be searched (Mac)
 text = ez.docx2md("ann.docx", out="ann.md")           # also pptx2md xlsx2md pdf2md, and in the Terminal: docx2md ann.docx
 ez.pdfann2md("paper.pdf")                             # what is highlighted, and the notes
 ```
 
 - In `office_replace`, the search text is a regular expression: write `\.` for a dot.
-- `office_pdf_unlock`, `_crop`, `_compress` and `_bookmarkrm` make a new file beside the old one. `office_pdf_autoname` renames the file.
+- `office_pdf_unlock`, `_crop`, `_compress`, `_ocr` and `_bookmarkrm` make a new file beside the old one. `office_pdf_autoname` renames the file.
 - The converters return the text. Without `out` they also print it. An existing `out` is an error without `overwrite=True`.
-- `pdfann2md` notes in the PDF that it was read. `update_metadata=False` leaves the PDF as it is.
+- `pdfann2md(folder, "notes.md")` keeps one section for each PDF in the notes. Run it again at any time: only sections with new marks change. The PDFs are never changed.
+- `office_pdf_ocr` adds invisible text to scanned pages, so that they can be searched and highlighted. It works only on a Mac; the new PDF works everywhere.
 
 ## Passwords, mail and cloud
 
-`ez.ep("NAME")` returns a secret from the vault of the tool `ep` (its file ez.env), or else from the environment. Never print it.
+`ez.ep("NAME")` returns a secret from the vault of the tool `ep` (its file ez.env), in a Docker container from the mounted file /run/secrets/ez.env, or else from the environment. Never print it.
 
 ```python notest
-ez.gmail("a@example.com", "Subject", "Text or <b>HTML</b>", attachments=["a.pdf"])
-ez.gmail("a@example.com", "Report", text=output)      # text is shown exactly as it is
-for mail in ez.gmailget(days=7, sender="boss@example.com"):
+box = ez.Mail()                                       # Gmail; ez.Mail("yahoo") for Yahoo
+box.send("a@example.com", "Subject", "Text or <b>HTML</b>", attachments=["a.pdf"])
+box.send("a@example.com", "Report", text=output)      # text is shown exactly as it is
+for mail in box.get(days=7, sender="boss@example.com"):
     print(mail["date"], mail["subject"], mail["message"])
+ez.notify("Download failed", details)                 # a push to the user's own phone; via="mail" for a mail
 
 gd = ez.GDrive()
 gd.upload("report.docx", folder_id)                   # replaces a file with this name in this folder
@@ -173,10 +177,10 @@ ez.GCal().add("Call", datetime.datetime(2026, 12, 31, 18), minutes_before_popup_
 ez.DBox().download("/folder/data.json")
 ```
 
-- `gmailget` reads only unread mails, marks them as read, and saves attachments in the current folder. `mark_seen=False` and `attachments=False` change this.
-- The names in ep: `EMAIL PASSWORD YEMAIL YPASSWORD GOOGLE_KEY DROPBOX_ACCESS_TOKEN`.
+- `Mail.get` reads only unread mails, marks them as read, and saves attachments in the current folder. `mark_seen=False` and `attachments=False` change this.
+- The names in ep: all in ez.env: `GOOGLE_KEY DROPBOX_ACCESS_TOKEN`; for `Mail`, `EMAIL PASSWORD` (Gmail), `YEMAIL YPASSWORD` (Yahoo), and `NAME`, the sender's name, if wanted. A mail login that is not there is read from gmail.env or ymail.env, as `EMAIL PASSWORD NAME`.
 - Each use of a `GSheet` asks Google, at most 60 times a minute. Keep a result that you need again: `rows = jan.values`.
-- Google opens the browser for the first sign-in, one for Drive, Sheets and Calendar. The token is kept in `~/.config/ez`.
+- Google opens the browser for the first sign-in, one for Drive, Sheets and Calendar. The token is kept in ep, as `GOOGLE_REFRESH_TOKEN` in ez.env, or without a vault in `~/.config/ez`.
 
 ## Desktop
 
@@ -189,7 +193,7 @@ ez.open("a.pdf")
 
 ## For agents
 
-- These act outside your folder, so ask the user first: `gmail`, `ymail`, `Mail.send`, `GDrive`, `DBox`, `GSheet` and `GCal` when they write, `rm`, `office_pdf_autoname`, `require` (installs a package), `send` and `click`.
+- These act outside your folder, so ask the user first: `Mail.send`, `notify`, `GDrive`, `DBox`, `GSheet` and `GCal` when they write, `rm`, `office_pdf_autoname`, `require` (installs a package), `send` and `click`.
 - Functions print little and return their result. `ls` and the readers print nothing.
 - A wrong kind of argument is a `TypeError` that names it, such as `ls: folder should be a string, got int`.
 - Use Python itself for `sort`, `join`, regular expressions and random numbers. ez has no functions for them.

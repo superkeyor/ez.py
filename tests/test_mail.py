@@ -22,7 +22,7 @@ class SendTests(EzTestCase):
 
     def sent(self, *args, **kwargs):
         """Send with Gmail; return the mail as the receiver would read it, and the addresses."""
-        ez.gmail(*args, email="me@example.test", password="not-real", **kwargs)
+        ez.Mail(email="me@example.test", password="not-real").send(*args, **kwargs)
         call = self.server.send_message.call_args
         return call.args[0], call.kwargs["to_addrs"]
 
@@ -40,6 +40,18 @@ class SendTests(EzTestCase):
                          [("a é.pdf", "application/pdf", b"pdf"), ("b", "application/octet-stream", b"?")])
         self.smtp.assert_called_once_with("smtp.gmail.com", "me@example.test", "not-real")
         self.server.quit.assert_called_once()
+
+    def test_the_name_of_the_sender(self):
+        self.patch_environment(EMAIL="me@example.test", PASSWORD="not-real", NAME="this computer")
+        for values, box, name in (({}, {}, ""), ({"NAME": "Ann, the é"}, {}, "Ann, the é"),
+                                  ({"NAME": "Ann"}, {"email": "you@example.test", "password": "pw"}, ""),
+                                  ({"NAME": "Ann"}, {"name": "Bo, 中"}, "Bo, 中"), ({"NAME": "Ann"}, {"name": ""}, ""),
+                                  ({}, {"email": "you@example.test", "password": "pw", "name": "Bo"}, "Bo")):
+            self.patch(ez.secrets, "_vault", lambda file, values=values: (values, None))
+            with self.subTest(values=values, box=box):
+                ez.Mail(**box).send("a@example.test", "Hi", "x")
+                sender = self.server.send_message.call_args.args[0]["From"].addresses
+                self.assertEqual([(person.display_name, person.addr_spec) for person in sender], [(name, box.get("email", "me@example.test"))])
 
     def test_text_is_shown_as_it_is(self):
         mail, _ = self.sent("a@example.test", "Hi", "ignored", text="a < b")
@@ -65,17 +77,29 @@ class SendTests(EzTestCase):
         self.assertTrue(mail["Subject"].endswith("Error!"))
 
     def test_accounts(self):
-        self.patch(ez.mail, "ep", {"EMAIL": "g@example.test", "PASSWORD": "g", "YEMAIL": "y@example.test", "YPASSWORD": "y"}.__getitem__)
-        ez.gmail("a@example.test", "Hi", "x")
-        ez.ymail("a@example.test", "Hi", "x")
-        ez.Mail("me@example.test", "pw", smtp="smtp.example.test").send("a@example.test", "Hi", "x")
+        self.patch(ez.mail, "ep", lambda name: f"{name}@ez.test")
+        for box in (ez.Mail(), ez.Mail("yahoo"), ez.Mail("yahoo", email="other@example.test", password="pw"),
+                    ez.Mail(smtp="smtp.example.test", email="me@example.test", password="pw")):
+            box.send("a@example.test", "Hi", "x")
         self.assertEqual([call.args for call in self.smtp.call_args_list],
-                         [("smtp.gmail.com", "g@example.test", "g"), ("smtp.mail.yahoo.com", "y@example.test", "y"), ("smtp.example.test", "me@example.test", "pw")])
+                         [("smtp.gmail.com", "EMAIL@ez.test", "PASSWORD@ez.test"), ("smtp.mail.yahoo.com", "YEMAIL@ez.test", "YPASSWORD@ez.test"),
+                          ("smtp.mail.yahoo.com", "other@example.test", "pw"), ("smtp.example.test", "me@example.test", "pw")])
+
+    def test_the_login_is_in_ez_env_or_in_the_providers_own_file(self):
+        own = {"gmail": {"EMAIL": "g", "PASSWORD": "gp", "NAME": "G"}, "ymail": {"EMAIL": "y", "PASSWORD": "yp"}}
+        both = {"EMAIL": "e", "PASSWORD": "ep", "NAME": "E", "YEMAIL": "ye", "YPASSWORD": "yep"}
+        for main, expected in ((both, [("e", "ep", "E"), ("ye", "yep", "E")]), ({}, [("g", "gp", "G"), ("y", "yp", "")]),
+                               ({"EMAIL": "e", "YPASSWORD": "yep", "NAME": "E"}, [("g", "gp", "G"), ("y", "yp", "")])):  # half a login is none
+            self.patch(ez.secrets, "_vault", lambda file, main=main: ({"ez": main, **own}[file], ""))
+            with self.subTest(main=sorted(main)):
+                self.assertEqual([(box.email, box._password, box._name) for box in (ez.Mail(), ez.Mail("yahoo"))], expected)
 
     def test_mistakes(self):
-        box = ez.Mail("me@example.test", "not-real")
-        self.assertNotIn("not-real", repr(box))
-        for action, message in ((lambda: box.send("a@example.test", "x", "x"), "smtp"), (box.get, "imap"),
+        account = {"email": "me@example.test", "password": "not-real"}
+        self.assertNotIn("not-real", repr(ez.Mail(**account)))
+        for action, message in ((lambda: ez.Mail(imap="x", **account).send("a@example.test", "x", "x"), "smtp"), (ez.Mail(smtp="x", **account).get, "imap"),
+                                (lambda: ez.Mail("me@example.test"), "gmail and yahoo, not"), (lambda: ez.Mail(email="me@example.test"), "both"),
+                                (lambda: ez.Mail(smtp="x"), "also needs email"),
                                 (lambda: self.sent("", "x", "x"), "needs an address")):
             with self.assertRaisesRegex(ValueError, message):
                 action()
@@ -136,7 +160,7 @@ class ReadTests(EzTestCase):
         self.server.mails[len(self.server.mails) + 1] = message.as_bytes()
 
     def get(self, **options):
-        return ez.gmailget("me@example.test", "not-real", **options)
+        return ez.Mail(email="me@example.test", password="not-real").get(**options)
 
     def commands(self, verb):
         return [command for command in self.server.log if command.startswith(verb)]
@@ -196,8 +220,40 @@ class ReadTests(EzTestCase):
             self.assertEqual(ez.mail._folder_name(name), written)
 
     def test_yahoo(self):
-        self.assertEqual(ez.ymailget("me@example.test", "not-real"), [])
+        self.assertEqual(ez.Mail("yahoo", email="me@example.test", password="not-real").get(), [])
         self.assertEqual(self.host, "imap.mail.yahoo.com")
+
+
+class NotifyTests(EzTestCase):
+    def setUp(self):
+        super().setUp()
+        self.patch(ez.mail, "_notify_program", return_value="/x/notify")
+        self.program = self.patch(ez.mail, "run_program", return_value=MagicMock(returncode=0, stderr=""))
+
+    def test_the_call(self):
+        ez.notify("-5 degrees")
+        ez.notify("Title", "a\nb", via="push,mail", app="stock", url="https://example.test")
+        self.assertEqual([(call.args[0], call.kwargs["input"]) for call in self.program.call_args_list],
+                         [(["/x/notify", "--via", "push", "--", "-5 degrees", "-"], ""),
+                          (["/x/notify", "--via", "push,mail", "--app", "stock", "--url", "https://example.test", "--", "Title", "-"], "a\nb")])
+
+    def test_an_error_is_sent_only_without_a_body(self):
+        try:
+            raise RuntimeError("broken step")
+        except RuntimeError:
+            ez.notify("Failed")
+            ez.notify("Failed", "My own words")
+        first, second = [call.kwargs["input"] for call in self.program.call_args_list]
+        self.assertIn("RuntimeError: broken step", first)
+        self.assertEqual(second, "My own words")
+
+    def test_failures(self):
+        self.program.return_value = MagicMock(returncode=1, stderr="notify: the push was not sent: no network\n")
+        with self.assertRaisesRegex(RuntimeError, "no network"):
+            ez.notify("Title")
+        self.patch(ez.mail, "_notify_program", return_value=None)
+        with self.assertRaisesRegex(FileNotFoundError, "notify"):
+            ez.notify("Title")
 
 
 if __name__ == "__main__":

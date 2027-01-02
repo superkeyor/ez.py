@@ -395,6 +395,51 @@ def office_pdf_compress(path: Paths) -> None:
             _save_pdf(document, _beside(file, suffix="_compressed"), compress=True)
 
 
+def _add_text(page, language):
+    """Put the text that Vision finds on a page over its picture, invisible."""
+    import pymupdf
+    from .markdown import _recognize
+
+    zoom = min(200 / 72, 6000 / max(page.rect.width, page.rect.height))
+    # without the marks, which would cover the letters
+    picture = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False, annots=False)
+    lines, error = _recognize(picture.tobytes("png"), language=language)
+    if error is not None:
+        raise OSError(f"Text recognition failed on page {page.number + 1}: {error}")
+    font = "china-s"  # is part of every PDF program, so the file stays small; it has Latin letters too
+    for text, (left, bottom, width, height) in lines:
+        size = width * page.rect.width / pymupdf.get_text_length(text, font, 1)
+        # letters reach from 0.88 above the line to 0.12 below it: the middle of the text is the middle of the box
+        start = pymupdf.Point(left * page.rect.width, (1 - bottom - height / 2) * page.rect.height + 0.38 * size)
+        page.insert_text(start * page.derotation_matrix, text, fontname=font, fontsize=size, rotate=page.rotation, render_mode=3)
+
+
+@typed
+def office_pdf_ocr(path: Paths, language: str = "both") -> None:
+    """Recognize the text in scanned PDFs, so that it can be searched, copied and highlighted. The new file is NAME_ocr.pdf.
+
+    language: "chinese", "english" or "both".
+    The pages look the same: the text is invisible, over the picture. Pages that have text already are not changed,
+    and a PDF without scanned pages gives no new file. Marks on the scanned pages stay, and pdfann2md() can then read their text.
+    A page takes about a second. It works only on a Mac, but the new PDFs can be used everywhere.
+    """
+    from .markdown import _require_vision, _validate_ocr_language
+    _validate_ocr_language(language)
+    _require_vision()
+    for file in _files(path):
+        with _open_pdf(file) as document:
+            pages = document.page_count
+            # a scanned page can have a page number or a stamp as text
+            scanned = [page.number for page in document if page.get_images() and len(page.get_text().strip()) < 20]
+            for number in scanned:
+                _add_text(document[number], language)
+            if scanned:
+                target = _beside(file, suffix="_ocr")
+                _save_pdf(document, target, garbage=3, deflate=True)
+                shutil.copymode(file, target)
+        print(f"{os.path.basename(file)}: recognized {len(scanned)} of {pages} pages")
+
+
 @typed
 def office_pdf_merge(path: Paths, order: str | list | tuple | None = None, out: PathArg | None = None, compress: Flag = True) -> None:
     """Join PDFs, with their bookmarks. A PDF without bookmarks gets one with its name.

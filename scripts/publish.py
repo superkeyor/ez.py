@@ -18,7 +18,7 @@ PUBLISH_URL = "https://upload.pypi.org/legacy/"
 
 def publish_token():
     """Read environment credentials or the standard PyPI section without exposing secrets."""
-    token = os.environ.get("UV_PUBLISH_TOKEN", "").strip()
+    token = os.environ.pop("UV_PUBLISH_TOKEN", "").strip()  # removed, so that only the upload gets it
     if token:
         return token
     path = Path.home() / ".pypirc"

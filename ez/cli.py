@@ -177,12 +177,6 @@ _COMMANDS = {
         "arguments": [
             (["path"], {"metavar": "INPUT", "nargs": "+",
                           "help": "Input PDF files, folders, or wildcard patterns."}),
-            (["--mode"], {"type": "int", "choices": [0, 1, 2],
-                          "help": "Processing mode: 0, 1, or 2 (default: 2)."}),
-            (["--update-metadata"], {"action": "store_true",
-                                    "help": "Mark extracted PDFs as processed (default)."}),
-            (["--no-update-metadata"], {"dest": "update_metadata", "action": "store_false",
-                                       "help": "Leave source PDF content and metadata unchanged."}),
         ],
         "groups": ["output", "batch"],
         "batch": {
@@ -190,13 +184,12 @@ _COMMANDS = {
             "errors": [("pymupdf", "FileDataError"), ("pymupdf.mupdf", "FzErrorBase")],
         },
         "notes": [
-            "Mode 0 skips timestamp-matched and previously marked PDFs; mode 1 only applies the timestamp check.",
-            "Mode 2 (default) bypasses both skip rules. PDFs without annotations produce no content.",
-            "Metadata updates are enabled by default and happen after extraction, even if output writing later fails.",
-            "Use --no-update-metadata to keep PDFs unchanged. Output defaults to stdout.",
+            "PDFs without annotations produce no content. The PDFs are not changed.",
+            "A mark on a picture or a scanned page has no text to copy: only its page is given.",
+            "Output defaults to stdout.",
         ],
         "examples": ["pdfann2md paper.pdf",
-                     "pdfann2md first.pdf second.pdf --output-file notes.md --no-update-metadata",
+                     "pdfann2md first.pdf second.pdf --output-file notes.md",
                      "pdfann2md papers --recursive --output-dir notes --overwrite"],
     },
 }

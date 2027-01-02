@@ -18,12 +18,13 @@ class MailTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             os.chdir(folder)
             Path("it's 你好.txt").write_text("attached", encoding="utf-8")
-            ez.gmail(ez.ep("EMAIL"), subject, text="1 < 2\ncafé 你好", attachments=["it's 你好.txt"])
+            box = ez.Mail()
+            box.send(box.email, subject, text="1 < 2\ncafé 你好", attachments=["it's 你好.txt"])
             os.mkdir("in")
             os.chdir("in")
             for _ in range(10):
                 time.sleep(3)
-                mails = ez.gmailget(unread=False, days=1, subject=subject, mark_seen=False)
+                mails = box.get(unread=False, days=1, subject=subject, mark_seen=False)
                 if mails:
                     break
             self.assertEqual(len(mails), 1)

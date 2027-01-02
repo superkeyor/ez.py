@@ -2,13 +2,17 @@
 
 import datetime
 import json
+import os
 from pathlib import Path
 import sys
 import types
 import unittest
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlparse
+import webbrowser
 
+from google.auth.exceptions import RefreshError
+from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 import httplib2
 import numpy as np
@@ -287,6 +291,10 @@ class CalendarTests(GoogleCase):
             ez.GCal().add("x", datetime.datetime(2026, 1, 1), recurrence="RRULE:FREQ=DAILY")
 
 
+class NoAnswer(AttributeError):
+    """Stands in for the error of Google's package when nobody signs in."""
+
+
 class SignInTests(EzTestCase):
     CLIENT = {"client_id": "i", "client_secret": "not-real", "auth_uri": "https://a.test", "token_uri": "https://t.test"}
     SCOPES = ["https://www.googleapis.com/auth/drive", "https://www.googleapis.com/auth/calendar"]
@@ -338,13 +346,79 @@ class SignInTests(EzTestCase):
         with self.assertRaisesRegex(ValueError, "not a valid token"):
             self.sign_in()
 
-    def sign_in_with(self, client):
-        self.patch(ez.google, "ep", lambda name: client)
+    def on(self, platform, **variables):
+        """Be on this system, with only these of the variables that tell whether a browser can be used."""
+        self.patch(ez.google, "MAC", platform == "mac")
+        self.patch(ez.google, "WINDOWS", platform == "windows")
+        for name in ("DISPLAY", "WAYLAND_DISPLAY", "SSH_CONNECTION"):
+            os.environ.pop(name, None)
+        os.environ.update(variables)
+
+    def vault(self, **secrets):
+        """Put these into the vault. Return what is saved there later."""
+        def ep(name):
+            if name not in secrets:
+                raise KeyError(name)
+            return secrets[name]
+        self.patch(ez.google, "ep", ep)
+        saved = []
+        self.patch(ez.google, "_save_secret", lambda *given: saved.append(given) or True)
+        return saved
+
+    def sign_in_with(self, client, error=None):
+        self.patch(ez.google, "ep", lambda name: self.fail_to_find() if name == "GOOGLE_REFRESH_TOKEN" else client)
         flow = MagicMock()
         flow.from_client_config.return_value.run_local_server.return_value.to_json.return_value = '{"token": "first"}'
-        self.patch_modules({"google_auth_oauthlib.flow": fake_module("flow", InstalledAppFlow=flow)})
+        flow.from_client_config.return_value.run_local_server.side_effect = error
+        self.patch_modules({"google_auth_oauthlib.flow": fake_module("flow", InstalledAppFlow=flow, WSGITimeoutError=NoAnswer)})
         self.sign_in()
         return flow.from_client_config.return_value.run_local_server.call_args.kwargs
+
+    def fail_to_find(self):
+        raise KeyError("GOOGLE_REFRESH_TOKEN")
+
+    def refresh(self, lasting=None, error=None):
+        """Stand in for Google's answer to a renewal."""
+        def refresh(credentials, request):
+            if error:
+                raise error
+            self.assertEqual((credentials.client_id, credentials.client_secret, credentials.token_uri), ("i", "not-real", "https://t.test"))
+            credentials.token = "new"
+            credentials._refresh_token = lasting or credentials._refresh_token
+        self.patch(Credentials, "refresh", refresh)
+
+    def test_the_token_in_the_vault_comes_first(self):
+        path = self.token()
+        before = path.read_text()
+        saved = self.vault(GOOGLE_REFRESH_TOKEN="lasts", GOOGLE_KEY={"installed": self.CLIENT})
+        self.refresh()
+        credentials = self.sign_in()
+        self.assertEqual((credentials.token, credentials.refresh_token, saved), ("new", "lasts", []))
+        self.assertEqual(path.read_text(), before)
+
+    def test_a_new_lasting_token_goes_to_the_vault(self):
+        saved = self.vault(GOOGLE_REFRESH_TOKEN="lasts", GOOGLE_KEY={"web": self.CLIENT})
+        self.refresh(lasting="r2")
+        self.sign_in()
+        self.assertEqual(saved, [("GOOGLE_REFRESH_TOKEN", "r2")])
+
+    def test_a_refused_token_in_the_vault_is_explained(self):
+        self.vault(GOOGLE_REFRESH_TOKEN="lasts", GOOGLE_KEY={"installed": self.CLIENT})
+        self.refresh(error=RefreshError("invalid_grant"))
+        with self.assertRaisesRegex(ValueError, "ep edit ez") as caught:
+            self.sign_in()
+        self.assertNotIn("lasts", str(caught.exception))
+        self.refresh(error=RefreshError("busy", retryable=True))
+        with self.assertRaisesRegex(RefreshError, "busy"):
+            self.sign_in()
+
+    def test_first_sign_in_goes_to_the_vault(self):
+        self.on("mac")
+        saved = []
+        self.patch(ez.google, "_save_secret", lambda *given: saved.append(given) or True)
+        self.sign_in_with({"installed": self.CLIENT})
+        self.assertEqual([name for name, _ in saved], ["GOOGLE_REFRESH_TOKEN"])
+        self.assertFalse((self.root / "settings/google_token.json").exists())
 
     def test_one_sign_in_is_for_all_services(self):
         self.token()
@@ -352,18 +426,63 @@ class SignInTests(EzTestCase):
             with self.subTest(name=name):
                 self.assertIn(host, ez.google._service(name)._baseUrl)
 
+    def test_the_browser_opens_where_it_can_be_used(self):
+        for platform, variables in (("mac", {}), ("windows", {}), ("linux", {"DISPLAY": ":0"}), ("linux", {"WAYLAND_DISPLAY": "wayland-0"}),
+                                    ("linux", {"DISPLAY": "localhost:10.0", "SSH_CONNECTION": "a"})):
+            with self.subTest(platform=platform, variables=variables):
+                self.on(platform, **variables)
+                self.assertEqual(self.sign_in_with({"installed": self.CLIENT})["timeout_seconds"], 300)
+                (self.root / "settings/google_token.json").unlink()
+
+    def test_no_browser_is_explained_at_once(self):
+        self.patch(ez.google, "_client_settings", lambda: self.fail("not needed yet"))
+        for platform, variables in (("linux", {}), ("linux", {"SSH_CONNECTION": "a"}), ("mac", {"SSH_CONNECTION": "a"}),
+                                    ("windows", {"SSH_CONNECTION": "a"})):
+            self.on(platform, **variables)
+            with self.subTest(platform=platform, variables=variables), self.assertRaisesRegex(RuntimeError, "copy .*google_token.json"):
+                self.sign_in()
+
+    def test_a_saved_token_needs_no_browser(self):
+        self.token()
+        self.on("linux")
+        self.assertEqual(self.sign_in().token, "old")
+
+    @unittest.skipIf(sys.platform == "win32", "links need more rights on Windows")
+    def test_a_linked_token_stays_a_link_and_messages_name_its_file(self):
+        self.on("mac")
+        shared, link = self.root / "shared/google_token.json", self.root / "settings/google_token.json"
+        shared.parent.mkdir()
+        link.parent.mkdir()
+        link.symlink_to(shared)
+        self.sign_in_with({"installed": self.CLIENT})
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(shared.read_text(), '{"token": "first"}')
+        shared.write_text("bad")
+        with self.assertRaisesRegex(ValueError, "shared/google_token.json is not a valid token"):
+            self.sign_in()
+
+    def test_a_sign_in_that_nobody_finishes_is_explained(self):
+        self.on("mac")
+        for error in (NoAnswer(), webbrowser.Error("no browser")):
+            with self.subTest(error=error), self.assertRaisesRegex(RuntimeError, "copy .*google_token.json"):
+                self.sign_in_with({"installed": self.CLIENT}, error)
+            self.assertFalse((self.root / "settings/google_token.json").exists())
+
     def test_first_sign_in(self):
+        self.on("mac")
         self.assertEqual(self.sign_in_with({"installed": self.CLIENT})["port"], 0)
         self.assertEqual((self.root / "settings/google_token.json").read_text(), '{"token": "first"}')
 
     def test_first_sign_in_with_a_web_client(self):
+        self.on("mac")
         options = self.sign_in_with({"web": self.CLIENT | {"redirect_uris": ["https://x.test/", "http://localhost:8080/"]}})
         self.assertEqual({name: options[name] for name in ("host", "port", "redirect_uri_trailing_slash")},
                          {"host": "localhost", "port": 8080, "redirect_uri_trailing_slash": True})
 
     def test_bad_clients_are_explained_without_their_secret(self):
+        self.on("mac")
         for client in ("text", {}, {"installed": {"client_id": "i"}}, {"web": self.CLIENT | {"redirect_uris": ["https://x.test/"]}}):
-            self.patch(ez.google, "ep", lambda name, client=client: client)
+            self.patch(ez.google, "ep", lambda name, client=client: self.fail_to_find() if name == "GOOGLE_REFRESH_TOKEN" else client)
             with self.subTest(client=client), self.assertRaises(ValueError) as caught:
                 self.sign_in()
             self.assertNotIn("not-real", str(caught.exception))

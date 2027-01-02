@@ -16,6 +16,7 @@ REAL_VAULT = ez.secrets._vault
 FAKE_EP = """#!/bin/sh
 echo "$*" >> "$FAKE_EP_LOG"
 if [ -n "$FAKE_EP_FAIL" ]; then echo "no client key" >&2; exit 1; fi
+if [ "$1" = "set" ]; then cat > "$FAKE_EP_LOG.value"; exit 0; fi
 if [ "$1" = "print" ]; then echo "EMAIL=fa**"; exit 0; fi
 if [ "$2" = "other" ]; then export TOKEN=other-token; fi
 shift 3
@@ -70,11 +71,56 @@ class EpTests(EzTestCase):
         with self.assertRaisesRegex(FileNotFoundError, "ep was not found"):
             ez.ep()
 
+    def test_a_saved_secret_is_given_to_ep_unseen(self):
+        ez.ep("TOKEN", file="other")
+        self.assertTrue(ez.secrets._save_secret("TOKEN", "n3w", "other"))
+        self.assertEqual(self.calls()[-1], "set TOKEN@other")
+        self.assertEqual((self.root / "calls.log.value").read_text(), "n3w")
+        self.assertNotIn("other", ez.secrets._vaults)  # read again next time
+        os.environ["FAKE_EP_FAIL"] = "1"
+        self.assertFalse(ez.secrets._save_secret("TOKEN", "n3w", "other"))
+        self.patch(ez.secrets, "_ep_program", lambda: None)
+        self.assertFalse(ez.secrets._save_secret("TOKEN", "n3w", "other"))
+
     def test_without_a_name_ep_prints_hidden_values(self):
         run = self.patch(ez.secrets, "run_program", side_effect=lambda args, **options: run_program(args, capture_output=True, **options))
         self.assertIsNone(ez.ep())
         self.assertEqual(run.call_count, 1)
         self.assertEqual(self.calls(), ["print ez"])
+
+
+class ContainerTests(EzTestCase):
+    def setUp(self):
+        super().setUp()
+        self.patch(ez.secrets, "_vault", REAL_VAULT)
+        self.patch(ez.secrets, "_vaults", {})
+        self.patch(ez.secrets, "_MOUNTED", self.root)
+        self.patch(ez.secrets, "_ep_program", lambda: None)
+        self.patch_environment(EMAIL="env@example.test", ONLY_HERE="x")
+
+    def test_a_mounted_file_is_the_vault(self):
+        self.write("ez.env", "EMAIL=me@example.test\nGOOGLE_KEY={\n  \"k\": 1\n}\n")
+        self.write("gmail.env", "EMAIL=g@example.test\nPASSWORD='a # $b'\nNAME=Ann Lee\n")
+        self.assertEqual((ez.ep("EMAIL"), ez.ep("GOOGLE_KEY"), ez.ep("ONLY_HERE")), ("me@example.test", {"k": 1}, "x"))
+        self.assertEqual(ez.ep("PASSWORD", file="gmail"), "a # $b")
+        box = ez.Mail()
+        self.assertEqual((box.email, box._name), ("g@example.test", "Ann Lee"))
+        self.assertEqual(ez.ep("EMAIL", file="other"), "env@example.test")
+
+    def test_a_broken_file_is_explained_without_its_content(self):
+        for text in ("A=1\nhunter2\n", "A=1\nB='hunter2\n", "A=1\nB={hunter2\n", "A=1\nB-hunter2=x"):
+            self.write("ez.env", text)
+            ez.secrets._vaults.clear()
+            with self.subTest(text=text), self.assertRaisesRegex(KeyError, "ez.env: line 2 ") as caught:
+                ez.ep("A")
+            self.assertNotIn("hunter2", str(caught.exception))
+
+    def test_values_are_read_as_ep_reads_them(self):
+        for text, value in (("A=1", "1"), ("export A=1 # n", "1"), ("  A = 1  ", "1"), ("A=x#y", "x#y"), ("A=# x", "# x"), ("A= # n", ""), ("A=", ""),
+                            ("A=b=c==", "b=c=="), ('A=""x""', '"x"'), ('A=" 1 "  # n "z"', " 1 "), ('A="a # "b"', 'a # "b'), ("A='x\n# k\ny' # n", "x\n# k\ny"),
+                            ("A=[\n[1, 2],\n[3]\n] # n", "[\n[1, 2],\n[3]\n]"), ("A={x} y", "{x} y"), ("A=$HOME\\n", "$HOME\\n"), ("A=1\r", "1")):
+            with self.subTest(text=text):
+                self.assertEqual(ez.secrets._parse("\n# c\n \t\n" + text + "\nB=2\n"), {"A": value, "B": "2"})
 
 
 class KeychainTests(EzTestCase):

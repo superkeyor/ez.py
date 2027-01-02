@@ -12,7 +12,8 @@ Usage:
 Notes:
     1. Updates catalogs/CLI metadata, sets VERSION or the next version (12.1.9 -> 12.2.0), and
        publishes a fresh sdist and universal wheel.
-    2. Uses UV_PUBLISH_TOKEN, otherwise ~/.pypirc [pypi] token credentials.
+    2. The PyPI token is UV_PUBLISH_TOKEN, from the environment or from pypi.env in the ep vault.
+       Without ep, it is the [pypi] token in ~/.pypirc.
     3. After upload, stages all changes, commits with the version as message, pushes
        origin/main, and runs ezupdate three times. Requires uv, Git, and ezupdate from ~/.bash_profile.
     4. Failures stop the release. An uploaded version cannot be rolled back.
@@ -71,7 +72,11 @@ for required in uv git ezupdate; do
 done
 
 stage="preparing, building, or uploading the release"
-uv run --no-project --python '>=3.14' "$csd/scripts/publish.py" "$@"
+with_token=()
+if [[ -z "${UV_PUBLISH_TOKEN:-}" ]] && command -v ep >/dev/null 2>&1; then
+    with_token=(ep run pypi --)     # only this stage gets the token
+fi
+"${with_token[@]}" uv run --no-project --python '>=3.14' "$csd/scripts/publish.py" "$@"
 
 stage="reading the released version (PyPI upload already completed)"
 ver="$(uv version --short)"

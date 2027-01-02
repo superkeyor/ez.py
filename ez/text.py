@@ -6,16 +6,17 @@ from ._core import Flag, PathArg, Whole, absolute, typed
 
 
 @typed
-def trim(x: str, how: Whole = 4, chars: str | None = None) -> str:
+def trim(x: str, how: str = "all", chars: str | None = None) -> str:
     """Remove spaces, tabs and line breaks around a text.
 
-    how: 1 at the start, 2 at the end, 3 both, 4 both and also make several between words one.
+    how: "left" at the start, "right" at the end, "both", or "all": both, and several between words become one.
     chars: the characters to remove instead, such as "_-".
     """
-    if how in (1, 2, 3):
-        return {1: x.lstrip, 2: x.rstrip, 3: x.strip}[how](chars)
-    if how != 4:
-        raise ValueError("how must be 1, 2, 3 or 4.")
+    strip = {"left": x.lstrip, "right": x.rstrip, "both": x.strip}
+    if how in strip:
+        return strip[how](chars)
+    if how != "all":
+        raise ValueError("how must be 'left', 'right', 'both' or 'all'.")
     one = r"\s" if chars is None else f"[{re.escape(chars)}]"
     return re.sub(f"^{one}+|{one}+$", "", re.sub(f"({one}){one}+", r"\1", x))
 

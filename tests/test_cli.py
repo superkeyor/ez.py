@@ -31,7 +31,12 @@ class CliTests(unittest.TestCase):
             doc.set_toc([[1, "Section", 1]])
             doc.set_metadata({"producer": "Original producer", "title": "Original title"})
             doc.save(path)
+        self.addCleanup(self.assert_unchanged, path, path.read_bytes())
         return path
+
+    def assert_unchanged(self, path, before):
+        """No test may change a PDF, whatever it does with it."""
+        self.assertEqual(path.read_bytes(), before)
 
     def run_cli(self, *arguments, command="pdfann2md"):
         with redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr:
@@ -41,61 +46,24 @@ class CliTests(unittest.TestCase):
                 status = exc.code
         return status, stdout.getvalue(), stderr.getvalue()
 
-    def marked(self, path):
-        with pymupdf.open(path) as doc:
-            self.assertEqual(doc.metadata["title"], "Original title")
-            return "PyHighlightExtractor" in doc.metadata["producer"]
-
-    def test_default_extracts_and_updates_metadata(self):
+    def test_extracts(self):
         source = self.pdf()
         status, output, errors = self.run_cli(source)
         self.assertEqual((status, errors), (0, ""))
         self.assertIn("Highlighted words (p. 1 Section)", output)
         self.assertIn("Highlights (out of 1 pages @", output)
-        self.assertTrue(self.marked(source))
 
-    def test_metadata_opt_out_leaves_source_bytes_unchanged(self):
+    def test_no_annotations_print_nothing(self):
+        self.assertEqual(self.run_cli(self.pdf(annotated=False)), (0, "", ""))
+
+    def test_a_pdf_is_read_every_time(self):
         source = self.pdf("reader's paper.pdf")
-        before = source.read_bytes()
-        status, output, errors = self.run_cli(source, "--no-update-metadata")
-        self.assertEqual((status, errors), (0, ""))
-        self.assertIn("Highlighted words", output)
-        self.assertEqual(source.read_bytes(), before)
-        with redirect_stdout(io.StringIO()) as output:
-            result = ez.pdfann2md(source, update_metadata=False)
-        self.assertIsNone(result)
-        self.assertIn("Highlighted words", output.getvalue())
-        self.assertEqual(source.read_bytes(), before)
+        # just marked: the two times of the file are the same on macOS and Linux
+        with patch("os.path.getctime", return_value=source.stat().st_mtime):
+            for _ in range(2):
+                self.assertIn("Highlighted words", self.run_cli(source)[1])
 
-    def test_explicit_metadata_update_and_already_marked_pdf(self):
-        source = self.pdf()
-        self.assertEqual(self.run_cli(source, "--update-metadata")[0], 0)
-        marked = source.read_bytes()
-        self.assertEqual(self.run_cli(source)[0], 0)
-        self.assertEqual(source.read_bytes(), marked)
-
-    def test_no_annotations_does_not_mark_pdf(self):
-        source = self.pdf(annotated=False)
-        before = source.read_bytes()
-        self.assertEqual(self.run_cli(source), (0, "", ""))
-        self.assertEqual(source.read_bytes(), before)
-
-    def test_modes_and_timestamp_skip(self):
-        source = self.pdf()
-        for mode in (0, 1):
-            with self.subTest(mode=mode):
-                before = source.read_bytes()
-                with patch("os.path.getctime", return_value=source.stat().st_mtime):
-                    self.assertEqual(self.run_cli(source, "--mode", mode), (0, "", ""))
-                self.assertEqual(source.read_bytes(), before)
-        self.assertEqual(self.run_cli(source)[0], 0)
-        with patch("os.path.getctime", return_value=source.stat().st_mtime - 120):
-            self.assertEqual(self.run_cli(source, "--mode", 0), (0, "", ""))
-            status, output, errors = self.run_cli(source, "--mode", 1)
-        self.assertEqual((status, errors), (0, ""))
-        self.assertIn("Highlighted words", output)
-
-    def test_python_default_prepend_and_positional_mode(self):
+    def test_python_default_prepend(self):
         source = self.pdf()
         destination = self.root / "notes.md"
         destination.write_text("Existing notes", encoding="utf-8")
@@ -104,29 +72,22 @@ class CliTests(unittest.TestCase):
         self.assertIsNone(result)
         self.assertIn("Highlighted words", output.getvalue())
         self.assertTrue(destination.read_text().endswith("\nExisting notes"))
-        self.assertTrue(self.marked(source))
-        with redirect_stdout(io.StringIO()) as output:
-            ez.pdfann2md(source, None, 2, False)
-        self.assertIn("Highlighted words", output.getvalue())
-        with self.assertRaises(TypeError):
-            ez.pdfann2md(source, force=2)
 
-    def test_invalid_modes_are_explicit_errors(self):
+    def test_the_old_options_are_errors(self):
         source = self.pdf()
-        self.assertEqual(self.run_cli(source, "--mode", 3)[0], 2)
-        for mode, error in ((-1, ValueError), (3, ValueError), ("2", TypeError)):
-            with self.subTest(mode=mode), self.assertRaisesRegex(error, "mode"):
-                ez.pdfann2md(source, mode=mode)
-        self.assertFalse(self.marked(source))
+        for options in (("--mode", 2), ("--no-update-metadata",)):
+            self.assertEqual(self.run_cli(source, *options)[0], 2)
+        for options in ({"mode": 0}, {"update_metadata": False}):
+            with self.assertRaises(TypeError):
+                ez.pdfann2md(source, **options)
 
-    def test_metadata_updated_before_failed_output_write(self):
+    def test_failed_output_write(self):
         source = self.pdf()
         with patch.dict(vars(markdown), {"_output_write": Mock(
                 side_effect=OSError("Output write failed"))}):
             status, output, errors = self.run_cli(source, "-o", self.root / "notes.md")
         self.assertEqual((status, output), (1, ""))
         self.assertIn("Output write failed", errors)
-        self.assertTrue(self.marked(source))
 
     def test_combined_output_failure_reports_every_affected_input(self):
         first = self.pdf("a.pdf")
@@ -136,8 +97,6 @@ class CliTests(unittest.TestCase):
 
         def fail_final_write(content, output, overwrite):
             if Path(output) == destination:
-                self.assertTrue(self.marked(first))
-                self.assertTrue(self.marked(second))
                 raise OSError("Final output write failed")
             return write(content, output, overwrite)
 
@@ -158,43 +117,21 @@ class CliTests(unittest.TestCase):
         os.utime(second, (timestamp - 60, timestamp - 60))
         destination = self.root / "notes.md"
         destination.write_text("Old notes", encoding="utf-8")
-        with patch.dict(vars(markdown), {"fls": lambda folder, regex: [second, bad, first]}):
+        with patch.dict(vars(markdown), {"fls": lambda folder, regex: [str(second), str(bad), str(first)]}):
             with redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr:
-                ez.pdfann2md(self.root, destination, update_metadata=False)
+                ez.pdfann2md(self.root, destination)
         content = destination.read_text()
         self.assertLess(content.index("Second annotation"), content.index("First annotation"))
         self.assertTrue(content.endswith("Old notes"))
         self.assertIn("First annotation", stdout.getvalue())
         self.assertIn("bad.pdf", stderr.getvalue())
-        self.assertFalse(self.marked(first))
-        self.assertFalse(self.marked(second))
-
-    def test_metadata_failure_is_reported_and_other_inputs_continue(self):
-        first = self.pdf("first.pdf")
-        second = self.pdf("second.pdf", "Second highlight")
-        destination = self.root / "notes.md"
-        save = pymupdf.Document.save
-
-        def fail_first(doc, filename, *args, **kwargs):
-            if Path(filename) == first:
-                raise OSError("Metadata write denied")
-            return save(doc, filename, *args, **kwargs)
-
-        with patch.object(pymupdf.Document, "save", fail_first):
-            status, output, errors = self.run_cli(first, second, "-o", destination)
-        self.assertEqual((status, output), (1, ""))
-        self.assertIn("Cannot update PDF metadata", errors)
-        self.assertIn("1 succeeded, 1 failed", errors)
-        self.assertIn("Second highlight", destination.read_text())
-        self.assertFalse(self.marked(first))
-        self.assertTrue(self.marked(second))
 
     def test_combined_output_replaces_once_and_preserves_both_documents(self):
         first = self.pdf("a.pdf", "First annotation")
         second = self.pdf("b.pdf", "Second annotation")
         destination = self.root / "notes.md"
         destination.write_text("Old notes", encoding="utf-8")
-        args = (first, second, "--output-file", destination, "--no-update-metadata")
+        args = (first, second, "--output-file", destination)
         self.assertEqual(self.run_cli(*args)[0], 1)
         self.assertEqual(destination.read_text(), "Old notes")
         status, output, errors = self.run_cli(*args, "--overwrite")
@@ -213,7 +150,7 @@ class CliTests(unittest.TestCase):
         second = self.pdf("c.pdf", "Second annotation")
         destination = self.root / "notes.md"
         status, output, errors = self.run_cli(
-            first, bad, second, "-o", destination, "--no-update-metadata")
+            first, bad, second, "-o", destination)
         self.assertEqual((status, output), (1, ""))
         self.assertIn("bad.pdf", errors)
         self.assertIn("2 succeeded, 1 failed", errors)
@@ -244,8 +181,6 @@ class CliTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertIn("2 succeeded, 0 failed", errors)
         self.assertIn("# empty-a.pdf", destination.read_text())
-        self.assertFalse(self.marked(first))
-        self.assertFalse(self.marked(second))
 
     def test_output_directory_recursion_and_duplicate_aliases(self):
         first = self.pdf("input/a.pdf", "First annotation")
@@ -255,7 +190,7 @@ class CliTests(unittest.TestCase):
         destination = self.root / "notes"
         status, output, errors = self.run_cli(
             self.root / "input", alias, first, "--recursive",
-            "--output-dir", destination, "--no-update-metadata")
+            "--output-dir", destination)
         self.assertEqual((status, output), (0, ""))
         self.assertIn("2 succeeded, 0 failed", errors)
         self.assertIn("First annotation", (destination / "input/a.md").read_text())
@@ -267,15 +202,13 @@ class CliTests(unittest.TestCase):
         status, _, errors = self.run_cli(self.root / "*.pdf")
         self.assertEqual(status, 2)
         self.assertIn("Multiple inputs require", errors)
-        status, _, _ = self.run_cli(self.root / "*.pdf", "-o", self.root / "notes.md",
-                                   "--no-update-metadata")
+        status, _, _ = self.run_cli(self.root / "*.pdf", "-o", self.root / "notes.md")
         self.assertEqual(status, 0)
 
     def test_duplicate_inputs_keep_single_document_format(self):
         source = self.pdf()
         destination = self.root / "notes.md"
-        status, _, errors = self.run_cli(source, source, "-o", destination,
-                                        "--no-update-metadata")
+        status, _, errors = self.run_cli(source, source, "-o", destination)
         self.assertEqual(status, 0, errors)
         self.assertIn("1 succeeded, 0 failed", errors)
         content = destination.read_text()

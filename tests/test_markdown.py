@@ -2,6 +2,7 @@
 
 from contextlib import redirect_stderr, redirect_stdout
 import io
+import os
 from pathlib import Path
 import re
 import sys
@@ -846,7 +847,7 @@ class PdfTests(EzTestCase):
             document.save("a.pdf")
         before = Path("a.pdf").read_bytes()
         self.write("notes.md", "older")
-        printed = self.output(ez.pdfann2md, "a.pdf", "notes.md", update_metadata=False)
+        printed = self.output(ez.pdfann2md, "a.pdf", "notes.md")
         notes = Path("notes.md").read_text(encoding="utf-8")
         for text in ("marked words", "struck", "my note"):
             self.assertIn(text, printed)
@@ -854,8 +855,89 @@ class PdfTests(EzTestCase):
         self.assertNotIn("some", notes)
         self.assertTrue(notes.endswith("older"))
         self.assertEqual(Path("a.pdf").read_bytes(), before)
-        with self.assertRaisesRegex(ValueError, "mode must be"):
-            ez.pdfann2md("a.pdf", mode=5)
+
+    def test_pdfann2md_marks_on_images(self):
+        with pymupdf.open() as document:
+            page = document.new_page()
+            page.insert_text((72, 100), "some marked words here")
+            picture = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 40), False)
+            picture.clear_with(200)
+            page.insert_image((72, 200, 272, 400), pixmap=picture)
+            page.add_highlight_annot((80, 210, 200, 230))
+            page.add_highlight_annot(page.search_for("marked words"))
+            # a scanned page: only a picture
+            scan = document.new_page()
+            scan.insert_image(scan.rect, pixmap=picture)
+            scan.add_highlight_annot((80, 210, 200, 230))
+            document.new_page()
+            document.save("a.pdf")
+        printed = self.output(ez.pdfann2md, "a.pdf")
+        lines = [line for line in printed.splitlines() if "(p. " in line]
+        self.assertEqual([line.rpartition("(p. ")[2] for line in lines], ["1)", "1)", "2)"])
+        self.assertIn("marked words", lines[0])
+        self.assertIn("without text", lines[1])
+        self.assertIn("without text", lines[2])
+
+    def marked_pdf(self, name, *words):
+        """Make a PDF, or change it, so that these words are marked."""
+        with pymupdf.open() as document:
+            page = document.new_page()
+            page.insert_text((72, 100), "alpha beta gamma delta")
+            for word in words:
+                page.add_highlight_annot(page.search_for(word))
+            Path(name).parent.mkdir(parents=True, exist_ok=True)
+            document.save(name)
+
+    def notes(self, path):
+        """Run pdfann2md, and return the notes as [(PDF, its marks)] and as text."""
+        self.output(ez.pdfann2md, path, "notes.md")
+        text = Path("notes.md").read_text(encoding="utf-8")
+        sections = re.split(r"(?m)^### ", text)[1:]
+        return [(re.match(r"\[(.*?)\]", section)[1], re.findall(r"(?m)^> (\w+) \(p\.", section)) for section in sections], text
+
+    def test_pdfann2md_updates_the_section_of_each_pdf(self):
+        self.write("notes.md", "# My reading\n\nintroduction\n")
+        self.marked_pdf("papers/a.pdf", "alpha")
+        self.marked_pdf("papers/b.pdf", "beta")
+        os.utime("papers/a.pdf", (1, 1))
+        sections, text = self.notes("papers")
+        self.assertEqual(sections, [("b.pdf", ["beta"]), ("a.pdf", ["alpha"])])
+        # nothing new: the file is not even written, also when the date of the PDF changed
+        os.utime("notes.md", (5, 5))
+        os.utime("papers/a.pdf", (99999999, 99999999))
+        self.assertEqual(self.notes("papers")[1], text)
+        self.assertEqual(os.path.getmtime("notes.md"), 5)
+        # a new mark: the section moves to the top, and what was written below the quote goes along
+        text = text.replace("(p. 1)\n> \n\n# My", "(p. 1)\n> \n\nmy own thought\n#### detail\n\n# My")
+        self.write("notes.md", text)
+        self.assertIn("my own thought", text)
+        self.marked_pdf("papers/a.pdf", "alpha", "gamma")
+        sections, text = self.notes("papers")
+        self.assertEqual(sections, [("a.pdf", ["alpha", "gamma"]), ("b.pdf", ["beta"])])
+        self.assertLess(text.index("my own thought\n#### detail"), text.index("b.pdf"))
+        self.assertEqual(text.count("introduction"), 1)
+        self.assertEqual(self.notes("papers")[1], text)
+
+    def test_pdfann2md_finds_a_section_made_on_another_computer(self):
+        self.marked_pdf("papers/a.pdf", "alpha")
+        sections, text = self.notes("papers")
+        other = text.replace(self.path("papers"), "Z:\\Dropbox\\papers").replace("papers/a.pdf", "papers\\a.pdf")
+        self.assertIn("<file://Z:", other)
+        self.write("notes.md", other)
+        self.assertEqual(self.notes("papers")[1], other)
+        self.marked_pdf("papers/a.pdf", "beta")
+        self.assertEqual(self.notes("papers")[0], [("a.pdf", ["beta"])])
+
+    def test_pdfann2md_same_name_in_two_folders(self):
+        self.marked_pdf("papers/one/a.pdf", "alpha")
+        self.marked_pdf("papers/two/a.pdf", "beta")
+        sections, text = self.notes("papers")
+        self.assertEqual(sections, [("a.pdf", ["beta"]), ("a.pdf", ["alpha"])])
+        self.assertEqual(self.notes("papers")[1], text)
+        # from another computer, where neither link exists here: the folder decides
+        self.write("notes.md", text.replace(self.path("papers"), "/elsewhere/papers"))
+        self.marked_pdf("papers/one/a.pdf", "gamma")
+        self.assertEqual(self.notes("papers")[0], [("a.pdf", ["gamma"]), ("a.pdf", ["beta"])])
 
 
 class OfficeOcrTests(unittest.TestCase):

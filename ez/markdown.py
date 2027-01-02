@@ -241,6 +241,42 @@ def _rasterize_emf_pdf(image_data):
             document.close()
 
 
+def _recognize(image_data, mode="accurate", language="english"):
+    """Ask Apple's Vision for the lines of text in a picture.
+
+    Returns [(text, box)] and the error, which is None if it worked. A box is (left, bottom, width, height),
+    each as a share of the picture, from its bottom left corner.
+    """
+    Vision = _require_vision()
+    import Foundation
+
+    request = Vision.VNRecognizeTextRequest.alloc().init()
+    level = (
+        Vision.VNRequestTextRecognitionLevelAccurate
+        if mode == "accurate" else Vision.VNRequestTextRecognitionLevelFast
+    )
+    request.setRecognitionLevel_(level)
+    request.setUsesLanguageCorrection_(True)
+    recognition_languages = {
+        "english": ["en-US"],
+        "chinese": ["zh-Hans"],
+        "both": ["zh-Hans", "en-US"],
+    }[language]
+    request.setRecognitionLanguages_(recognition_languages)
+    image = Foundation.NSData.dataWithBytes_length_(image_data, len(image_data))
+    handler = Vision.VNImageRequestHandler.alloc().initWithData_options_(image, None)
+    succeeded, error = handler.performRequests_error_([request], None)
+    if not succeeded:
+        return [], error or "unknown error"
+    lines = []
+    for observation in request.results() or ():
+        candidates = observation.topCandidates_(1)
+        if candidates and candidates[0].string():
+            box = observation.boundingBox()
+            lines.append((candidates[0].string(), (box.origin.x, box.origin.y, box.size.width, box.size.height)))
+    return lines, None
+
+
 def _vision_ocr(image_data, mode="accurate", language="english",
                    context="embedded image", failed_dir=None,
                    failed_name="image", image_extension="img",
@@ -269,26 +305,8 @@ def _vision_ocr(image_data, mode="accurate", language="english",
             stacklevel=2,
         )
         return ""
-    Vision = _require_vision()
-    import Foundation
-
-    request = Vision.VNRecognizeTextRequest.alloc().init()
-    level = (
-        Vision.VNRequestTextRecognitionLevelAccurate
-        if mode == "accurate" else Vision.VNRequestTextRecognitionLevelFast
-    )
-    request.setRecognitionLevel_(level)
-    request.setUsesLanguageCorrection_(True)
-    recognition_languages = {
-        "english": ["en-US"],
-        "chinese": ["zh-Hans"],
-        "both": ["zh-Hans", "en-US"],
-    }[language]
-    request.setRecognitionLanguages_(recognition_languages)
-    image = Foundation.NSData.dataWithBytes_length_(image_data, len(image_data))
-    handler = Vision.VNImageRequestHandler.alloc().initWithData_options_(image, None)
-    succeeded, error = handler.performRequests_error_([request], None)
-    if not succeeded:
+    found, error = _recognize(image_data, mode, language)
+    if error is not None:
         saved_message = _failed_image_note(
             failed_image_data, failed_dir, failed_name, failed_image_extension,
             overwrite,
@@ -303,14 +321,7 @@ def _vision_ocr(image_data, mode="accurate", language="english",
             return ""
         raise OSError(f"Apple Vision OCR failed: {error}.{saved_message}")
 
-    lines = []
-    for observation in request.results() or ():
-        candidates = observation.topCandidates_(1)
-        if candidates:
-            text = candidates[0].string()
-            if text:
-                lines.append(text)
-    return "\n".join(lines).strip()
+    return "\n".join(text for text, _ in found).strip()
 
 
 def _ocr_block(text):
@@ -962,10 +973,23 @@ def pdf2md(path: PathArg, pages: str | None = None, markers: Flag = True, out: P
     return _output_write(("\n\n" if markers else "\n\n---\n\n").join(sections), out, overwrite)
 
 
+# for a mark on a picture or a scanned page, which has no text to copy
+_NO_TEXT = "[marked without text, such as on an image]"
+
+
+def _nearest(middles, corner):
+    """Return the index of the letter that is nearest to a corner of an annotation."""
+    return min((index for index, middle in enumerate(middles) if middle is not None),
+               key=lambda index: abs(middles[index] - corner), default=0)
+
+
 def _annotations(page):
     """Return the marked texts and the notes on a page, in reading order."""
     import pymupdf
 
+    # reading the text of a page takes long, and most pages have no annotations
+    if page.first_annot is None:
+        return []
     letters = []  # every character with its middle; None is the end of a line
     for block in page.get_text("rawdict")["blocks"]:
         for line in block.get("lines", []):
@@ -980,18 +1004,20 @@ def _annotations(page):
             corners = annotation.vertices or []
             areas = [pymupdf.Quad(corners[index:index + 4]).rect for index in range(0, len(corners), 4)]
             marked = [index for index, middle in enumerate(middles) if middle is not None and any(middle in area for area in areas)]
-            if not marked:
-                continue
-            place = marked[0]
+            if marked:
+                place = marked[0]
+            else:  # after the line that is nearest
+                nearest = _nearest(middles, annotation.rect.tl)
+                place = next((index for index in range(nearest, len(middles)) if middles[index] is None), nearest)
             chosen = set(marked)
-            text = "".join(char for index, (char, box) in enumerate(letters[place:marked[-1] + 1], place) if box is None or index in chosen)
+            text = "".join(char for index, (char, box) in enumerate(letters[place:marked[-1] + 1], place)
+                           if box is None or index in chosen) if marked else ""
             text = re.sub(r"(?<=\w)-\s*\n\s*(?=\w)", "", text)  # a word divided at the end of a line
             text = re.sub(rf"(?<={_CHINESE})\s*\n\s*(?={_CHINESE})", "", text)
+            text = text.strip() or _NO_TEXT
         elif kind in ("Text", "FreeText"):
             text = annotation.info.get("content", "")
-            corner = annotation.rect.tl
-            place = min((index for index, middle in enumerate(middles) if middle is not None),
-                        key=lambda index: abs(middles[index] - corner), default=0)
+            place = _nearest(middles, annotation.rect.tl)
         else:
             continue
         text = " ".join(text.split())
@@ -1000,70 +1026,98 @@ def _annotations(page):
     return [text for _, text in sorted(found, key=lambda item: item[0])]
 
 
-def _annotations_markdown(path, mode=2, update_metadata=True):
-    """Return the marked texts and notes of one PDF as Markdown, and note in the PDF that it was read."""
+def _annotations_markdown(path):
+    """Return the marked texts and notes of one PDF as Markdown."""
     import datetime
     import pymupdf
 
-    changed = os.path.getmtime(path)
-    # a PDF that was changed only when it was made has not been read yet
-    if mode < 2 and -5 < changed - os.path.getctime(path) < 60:
-        return ""
     with pymupdf.open(path) as document:
         if document.needs_pass:
             raise ValueError("Decrypt password-protected PDFs before extracting annotations.")
-        producer = document.metadata["producer"] or ""
-        if mode == 0 and "PyHighlightExtractor" in producer:
-            return ""
         if not document.page_count:
             raise ValueError("PDF contains no pages.")
         bookmarks = {page: title for _, title, page in document.get_toc()}
         texts = [(page.number + 1, text) for page in document for text in _annotations(page)]
         if not texts:
             return ""
-        date = datetime.datetime.fromtimestamp(changed).strftime("%Y-%m-%d")
+        date = datetime.datetime.fromtimestamp(os.path.getmtime(path)).strftime("%Y-%m-%d")
         lines = [f"### [{os.path.basename(path)}](<file://{path}>)", f"> [!QUOTE] Highlights (out of {document.page_count} pages @ {date})"]
         for number, text in texts:
             lines += [f"> {text} (p. {f'{number} {bookmarks.get(number, '')}'.strip()})", "> "]
-        if update_metadata and "PyHighlightExtractor" not in producer:
-            try:
-                document.set_metadata(document.metadata | {"producer": f"PyHighlightExtractor; {producer}"})
-                document.save(path, incremental=True, encryption=pymupdf.PDF_ENCRYPT_KEEP)
-            except (OSError, RuntimeError, ValueError, pymupdf.mupdf.FzErrorBase) as exc:
-                raise OSError(f"Cannot update PDF metadata for {path}: {exc}") from exc
     return "\n".join(lines) + "\n"
 
 
-def _pdfann2md_command(path, mode=2, update_metadata=True, out=None, overwrite=False):
+def _linked(section):
+    """Return the PDF that a section of the notes links to in its heading, or None."""
+    link = re.match(r"### \[.*\]\(<file://(.*\.pdf)>\)", section, re.IGNORECASE)
+    return link[1] if link else None
+
+
+def _split_section(section):
+    """Split a section of the notes into what pdfann2md wrote, the heading and the quote below it, and what the user added."""
+    lines = section.splitlines(keepends=True)
+    end = next((index for index, line in enumerate(lines) if index and not line.startswith(">")), len(lines))
+    return lines[:end], lines[end:]
+
+
+def _update_notes(notes, path, content):
+    """Put the marked texts of a PDF into the notes, at the top or in place of its older section. The same notes if nothing is new."""
+    def parts(file):
+        return re.split(r"[\\/]", file)
+
+    def same(file):  # how many folders are the same, from the end: the start differs between computers
+        return len(os.path.commonprefix([parts(file)[::-1], parts(path)[::-1]]))
+
+    sections = re.split(r"(?m)^(?=#{1,3} )", notes)
+    links = [_linked(section) for section in sections]
+    # a file with this name in another folder has its own section
+    own = [index for index, link in enumerate(links)
+           if link and parts(link)[-1] == parts(path)[-1] and (link == path or not os.path.exists(link))]
+    kept = ""
+    if own:
+        index = max(own, key=lambda index: same(links[index]))
+        written, added = _split_section(sections[index])
+        # the first two lines have the folder and the date, which are no reason to change the notes
+        if [line.rstrip() for line in written[2:]] == [line.rstrip() for line in content.splitlines()[2:]]:
+            return notes
+        kept = "".join(added).strip("\n")
+        del sections[index], links[index]
+    top = next((index for index, link in enumerate(links) if link), 0)
+    sections.insert(top, content + (f"\n{kept}\n" if kept else "") + ("\n" if "".join(sections[top:]) else ""))
+    return "".join(sections)
+
+
+def _pdfann2md_command(path, out=None, overwrite=False):
     """The Terminal command pdfann2md for one PDF, with the same output options as the other commands."""
     path, out = _output_paths(path, out, overwrite)
-    return _output_write(_annotations_markdown(path, mode, update_metadata).rstrip("\n"), out, overwrite)
+    return _output_write(_annotations_markdown(path).rstrip("\n"), out, overwrite)
 
 
 @typed
-def pdfann2md(path: PathArg, out: PathArg | None = None, mode: Whole = 2, update_metadata: Flag = True) -> None:
+def pdfann2md(path: PathArg, out: PathArg | None = None) -> None:
     """Print the highlighted, underlined and struck-out texts and the notes in a PDF, or in all PDFs of a folder, as Markdown.
 
-    out: also put them at the top of this Markdown file; what it has stays below.
-    mode: 2 reads every PDF. 1 skips PDFs that have not changed since they were made. 0 also skips PDFs that were read before.
-    update_metadata: note in the PDF that it was read, which mode 0 needs. False leaves the PDF unchanged.
+    out: also put them into this Markdown file, where each PDF has one section. Run it as often as you like: a section changes,
+    and moves to the top, only when something was marked since then. What you write below the quote in a section stays.
+    A PDF is found by its name, so one that was renamed gets a new section.
 
-    A comment on a highlight is not included. A PDF that cannot be read in a folder is reported and skipped.
+    The PDFs are not changed. A mark on a picture or a scanned page has no text to copy, so only its page is given:
+    office_pdf_ocr() adds the text. A comment on a highlight is not included.
+    A PDF that cannot be read in a folder is reported and skipped.
     The Terminal command, pdfann2md --help, never adds to a file: it makes a new one, like the other commands.
     """
-    if mode not in (0, 1, 2):
-        raise ValueError("mode must be 0, 1, or 2.")
-
     def process(file):
-        content = _annotations_markdown(file, mode, update_metadata)
+        content = _annotations_markdown(file)
         if not content:
             return
         if out is not None and str(out).title() != "None":
             target, older = absolute(out), ""
             if os.path.exists(target):
                 with open(target, encoding="utf-8") as stream:
-                    older = "\n" + stream.read()
-            replace_file(target, lambda stream: stream.write((content + older).encode("utf-8")))
+                    older = stream.read()
+            notes = _update_notes(older, file, content)
+            if notes != older:
+                replace_file(target, lambda stream: stream.write(notes.encode("utf-8")))
         print(content)
 
     path = absolute(path)

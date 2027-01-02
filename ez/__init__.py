@@ -26,10 +26,10 @@ from .files import (abspath, basename, cd, cleanpath, clorox, clx, cp, csd, csf,
                     fp, fullpath, gapfile, hashes, isdir, isfile, joinpath, jp, lns, ls, lsd, mkdir, mv, parentdir, pr, pwd, realpath,
                     rm, rn, sp, splitext, splitpath, trash, tree, xp)
 from .google import GCal, GDrive, GSheet
-from .mail import Mail, gmail, gmailget, ymail, ymailget
+from .mail import Mail, notify
 from .markdown import docx2md, pdf2md, pdfann2md, pptx2md, xlsx2md
 from .office import (img2gif, office_pdf_autoname, office_pdf_bookmarkrm, office_pdf_compress, office_pdf_crop, office_pdf_from,
-                     office_pdf_merge, office_pdf_unlock, office_replace, office_replace_font, pdf2gif)
+                     office_pdf_merge, office_pdf_ocr, office_pdf_unlock, office_replace, office_replace_font, pdf2gif)
 from .secrets import ep, getpassword, setpassword
 from .shell import (applescript, beep, debug, error, getos, guide, logoff, logon, pause, pprint, require, rscript, run, sleep, ver,
                     version, wait, where, which)
@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 __all__ = [
     "JDict", "Moment", "GDrive", "GSheet", "GCal", "DBox", "Mail", "ep",
     "office_replace", "office_replace_font", "office_pdf_from", "office_pdf_unlock", "office_pdf_crop", "office_pdf_compress",
-    "office_pdf_merge", "office_pdf_autoname", "office_pdf_bookmarkrm",
+    "office_pdf_merge", "office_pdf_ocr", "office_pdf_autoname", "office_pdf_bookmarkrm",
     "docx2md", "pptx2md", "xlsx2md", "pdf2md", "pdfann2md", "pdf2gif", "img2gif",
     "pd", "np", "requests", "BeautifulSoup",
     "datetime", "io", "json", "os", "platform", "random", "re", "sqlite3", "string", "sys", "urlparse",

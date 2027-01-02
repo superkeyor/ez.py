@@ -21,6 +21,7 @@ warnings.filterwarnings("error", category=FutureWarning, module=r"ez(\.|$)")
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import ez
+import ez.google
 import ez.secrets
 
 WINDOWS = sys.platform == "win32"
@@ -50,6 +51,7 @@ class EzTestCase(unittest.TestCase):
         self.addCleanup(ez.debug, False)
         self.patch_environment(EZ_CONFIG_DIR=self.path("settings"))
         self.patch(ez.secrets, "_vault", lambda file: ({}, "tests have no vault"))
+        self.patch(ez.google, "_save_secret", lambda name, value: False)
         connect = socket.socket.connect
 
         def local_only(sock, address):

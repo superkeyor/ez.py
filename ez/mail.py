@@ -1,14 +1,30 @@
-"""Send and read mail: Gmail, Yahoo, and any other mailbox with SMTP and IMAP."""
+"""Send and read mail: Gmail, Yahoo, and any other mailbox with SMTP and IMAP. Send yourself a message with notify."""
 
 import datetime
 import html
 import os
 import re
 import sys
-from typing import Any
 
-from ._core import Flag, PathArg, Whole, absolute, as_list, typed
+from ._core import Flag, PathArg, Whole, absolute, as_list, run_program, typed
+from . import secrets
 from .secrets import ep
+from .shell import which
+
+_PROVIDERS = {  # server to send, server to read, what its names in ez.env start with, its own vault file
+    "gmail": ("smtp.gmail.com", "imap.gmail.com", "", "gmail"),
+    "yahoo": ("smtp.mail.yahoo.com", "imap.mail.yahoo.com", "Y", "ymail"),
+}
+
+
+def _login(start, own):
+    """Return (email, password, the sender's name or ""), all from one vault file: ez.env, or else the provider's own."""
+    for file, first in (("ez", start), (own, "")):
+        values = secrets._vault(file)[0]
+        if values.get(first + "EMAIL") and values.get(first + "PASSWORD"):
+            return values[first + "EMAIL"], values[first + "PASSWORD"], values.get("NAME", "")
+    # From the environment, or a KeyError. NAME is only read from the vault: in the environment it can be anything.
+    return ep(start + "EMAIL"), ep(start + "PASSWORD"), secrets._vault("ez")[0].get("NAME", "")
 
 
 def _smtp(host, email, password):
@@ -38,17 +54,17 @@ def _addresses(value):
     return [formataddr(person) for person in found]
 
 
-def _message(sender, to, subject, body, text, attachments, cc):
+def _message(name, sender, to, subject, body, text, attachments, cc):
     """Build the mail. The plain part is the text or body itself; the HTML part keeps its line breaks, and shows text as it is."""
     from email.message import EmailMessage
-    from email.utils import formatdate, make_msgid
+    from email.utils import formataddr, formatdate, make_msgid
     import mimetypes
 
     message = EmailMessage()
-    message["From"], message["Subject"] = sender, re.sub(r"\s*[\r\n]+\s*", " ", subject).strip()
-    for name, people in (("To", to), ("Cc", cc)):
+    message["From"], message["Subject"] = formataddr((name, sender)), re.sub(r"\s*[\r\n]+\s*", " ", subject).strip()
+    for header, people in (("To", to), ("Cc", cc)):
         if people:
-            message[name] = ", ".join(people)
+            message[header] = ", ".join(people)
     message["Date"], message["Message-ID"] = formatdate(localtime=True), make_msgid(domain=sender.rpartition("@")[2] or None)
     content = body if text is None else html.escape(text)
     message.set_content((body if text is None else text) or "")
@@ -92,22 +108,51 @@ def _attachments(message):
     return files
 
 
-class Mail:
-    """A mailbox at any provider. For Gmail and Yahoo, use ez.gmail, ez.gmailget, ez.ymail and ez.ymailget.
+def _current_error():
+    """Return the message of the error that is being handled, or None."""
+    import traceback
+    return traceback.format_exc() if sys.exc_info()[0] is not None else None
 
-    box = Mail("me@example.com", password, smtp="smtp.example.com", imap="imap.example.com")
-    box.send("you@example.com", "Hello", "Text or <b>HTML</b>")
-    for mail in box.get(days=7): print(mail["subject"])
+
+class Mail:
+    """A mailbox: Gmail, Yahoo, or any other.
+
+    Mail().send("you@example.com", "Hello", "Text or <b>HTML</b>")   with Gmail
+    for mail in Mail("yahoo").get(days=7): print(mail["subject"])
+    Mail(smtp="smtp.example.com", imap="imap.example.com", email="me@example.com", password=password)   any other provider
+
+    provider: "gmail" or "yahoo". Its login, with an app password, is in the ep vault file ez.env: EMAIL and PASSWORD for Gmail,
+        YEMAIL and YPASSWORD for Yahoo. If it is not there: EMAIL and PASSWORD in gmail.env or ymail.env.
+    email, password: another account, always both.
+    name: the sender's name that your mails show, such as "Ann Lee". Otherwise it is NAME in the same vault file, if it is there;
+        with another account, or without NAME, mails show only the address. name="" also shows only the address.
     """
 
-    def __init__(self, email: str, password: str, smtp: str | None = None, imap: str | None = None):
-        self.email, self._password, self.smtp, self.imap = email, password, smtp, imap
+    def __init__(self, provider: str = "gmail", *, email: str | None = None, password: str | None = None, name: str | None = None,
+                 smtp: str | None = None, imap: str | None = None):
+        if (email is None) != (password is None):
+            raise ValueError("Give Mail both email and password, or neither.")
+        if smtp or imap:
+            if email is None:
+                raise ValueError("With smtp or imap, Mail also needs email and password.")
+        elif provider in _PROVIDERS:
+            smtp, imap, start, own = _PROVIDERS[provider]
+        else:
+            raise ValueError(f"Mail knows {' and '.join(_PROVIDERS)}, not {provider!r}. For another provider, give smtp, imap, email and password.")
+        found = ""
+        if email is None or password is None:
+            email, password, found = _login(start, own)
+        self.email: str = email
+        self._password: str = password
+        self._name: str = found if name is None else name
+        self.smtp, self.imap = smtp, imap
 
     def __repr__(self):
         return f"Mail({self.email})"
 
-    def send(self, to: Any, subject: str | None = None, body: str | None = None, text: str | None = None,
-             attachments: Any = None, bcc: Any = None, cc: Any = None) -> None:
+    @typed
+    def send(self, to: str | list | tuple, subject: str | None = None, body: str | None = None, text: str | None = None,
+             attachments: PathArg | list | tuple | None = None, bcc: str | list | tuple | None = None, cc: str | list | tuple | None = None) -> None:
         """Send a mail.
 
         to, cc, bcc: "a@x.com, b@x.com" or a list.
@@ -118,21 +163,21 @@ class Mail:
         """
         if not self.smtp:
             raise ValueError("Give Mail the name of the smtp server to send.")
-        if text is None and body is None and sys.exc_info()[0] is not None:
-            import traceback
-            text = traceback.format_exc()
+        if text is None and body is None:
+            text = _current_error()
         if subject is None:
             subject = f"{os.path.splitext(sys.argv[0])[0]} Error!"
         people = [_addresses(value) for value in (to, cc, bcc)]
         if not any(people):
             raise ValueError("A mail needs an address.")
-        message = _message(self.email, people[0], subject, body, text, as_list(attachments or []), people[1])
+        message = _message(self._name, self.email, people[0], subject, body, text, as_list(attachments or []), people[1])
         server = _smtp(self.smtp, self.email, self._password)
         try:
             server.send_message(message, to_addrs=[address for group in people for address in group])
         finally:
             server.quit()
 
+    @typed
     def get(self, unread: Flag = True, attachments: Flag = True, days: Whole | None = None, sender: str | None = None,
             subject: str | None = None, folder: str = "INBOX", mark_seen: Flag = True) -> list:
         """Read mails, oldest first, and save their attachments in the current folder.
@@ -192,56 +237,28 @@ class Mail:
         return result
 
 
-def _gmail(email, password):
-    return Mail(email or ep("EMAIL"), password if email else ep("PASSWORD"), "smtp.gmail.com", "imap.gmail.com")
-
-
-def _ymail(email, password):
-    return Mail(email or ep("YEMAIL"), password if email else ep("YPASSWORD"), "smtp.mail.yahoo.com", "imap.mail.yahoo.com")
+def _notify_program():
+    """Find notify; cron has a short PATH."""
+    return which("notify") or next((path for path in ("/dataguardian/notify", os.path.expanduser("~/.local/bin/notify")) if os.path.isfile(path)), None)
 
 
 @typed
-def gmail(to: str | list | tuple, subject: str | None = None, body: str | None = None, text: str | None = None,
-          attachments: PathArg | list | tuple | None = None, bcc: str | list | tuple | None = None, cc: str | list | tuple | None = None,
-          email: str | None = None, password: str | None = None) -> None:
-    """Send a mail with Gmail.
+def notify(title: str, body: str | None = None, *, via: str = "push", app: str | None = None, url: str | None = None) -> None:
+    """Send yourself a message with the program notify: a push to your phone, or a mail. For mail to others, use Mail.
 
-    gmail("a@x.com, b@x.com", "Subject", "Text or <b>HTML</b>", attachments=["a.pdf"])
-    gmail("a@x.com")   while an error is being handled: send the error message
+    notify("Download failed", details)
+    notify("Download failed", details, via="mail", app="stock")   the title begins with STOCK and this computer's name
 
-    text: shown exactly as it is, also with < and >; it replaces body.
-    email, password: another account, always both; otherwise ep("EMAIL") and ep("PASSWORD"), an app password.
+    via: "push", "mail", or "push,mail". app: the name of your script. url: opened when the push is tapped.
+
+    While an error is being handled, a message without body has the error message.
     """
-    _gmail(email, password).send(to, subject, body, text, attachments, bcc, cc)
-
-
-@typed
-def ymail(to: str | list | tuple, subject: str | None = None, body: str | None = None, text: str | None = None,
-          attachments: PathArg | list | tuple | None = None, bcc: str | list | tuple | None = None, cc: str | list | tuple | None = None,
-          email: str | None = None, password: str | None = None) -> None:
-    """Send a mail with Yahoo. As gmail, with ep("YEMAIL") and ep("YPASSWORD")."""
-    _ymail(email, password).send(to, subject, body, text, attachments, bcc, cc)
-
-
-@typed
-def gmailget(email: str | None = None, password: str | None = None, unread: Flag = True, attachments: Flag = True, days: Whole | None = None,
-             sender: str | None = None, subject: str | None = None, folder: str = "INBOX", mark_seen: Flag = True) -> list:
-    """Read Gmail, oldest first, and save the attachments in the current folder.
-
-    gmailget(days=7, sender="boss@x.com")   unread mails of the last week from this sender
-
-    email, password: another account, always both; otherwise ep("EMAIL") and ep("PASSWORD"), an app password.
-    unread: only unread ones. mark_seen: mark them as read.
-    days: only from the last days. sender, subject: only if the address or subject contains this.
-    attachments: False does not save them. A file of the same name in the folder is replaced.
-
-    Returns a list of dictionaries: subject, message, sender, date (a datetime), size, attachments (file names).
-    """
-    return _gmail(email, password).get(unread, attachments, days, sender, subject, folder, mark_seen)
-
-
-@typed
-def ymailget(email: str | None = None, password: str | None = None, unread: Flag = True, attachments: Flag = True, days: Whole | None = None,
-             sender: str | None = None, subject: str | None = None, folder: str = "INBOX", mark_seen: Flag = True) -> list:
-    """Read Yahoo Mail. As gmailget, with ep("YEMAIL") and ep("YPASSWORD")."""
-    return _ymail(email, password).get(unread, attachments, days, sender, subject, folder, mark_seen)
+    program = _notify_program()
+    if program is None:
+        raise FileNotFoundError("The program notify was not found.")
+    if body is None:
+        body = _current_error() or ""
+    options = [text for name, value in (("--via", via), ("--app", app), ("--url", url)) if value for text in (name, value)]
+    done = run_program([program, *options, "--", title, "-"], input=body, capture_output=True)
+    if done.returncode:
+        raise RuntimeError(done.stderr.strip() or "notify failed")
